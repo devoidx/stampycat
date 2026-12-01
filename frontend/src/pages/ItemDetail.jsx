@@ -84,7 +84,7 @@ function SeriesHint({ c }) {
   )
 }
 
-function Candidate({ c, currency, onConfirm, onUseValue }) {
+function Candidate({ c, currency, onConfirm, onUseValue, onTypeValue }) {
   const [answers, setAnswers] = useState({})
   const d = c.data
   const refs = Object.entries(d.catalogue_refs || {})
@@ -103,7 +103,7 @@ function Candidate({ c, currency, onConfirm, onUseValue }) {
                 {c.source === 'vision' && !(d.used_hints || {}).denomination && d.value_check?.agree !== false && (
                   <Text fontSize="xs" color={d.value_check?.agree ? 'gray.500' : 'orange.400'}>
                     {d.value_check?.agree
-                      ? 'Read the same way twice; still worth a glance at the stamp'
+                      ? `Read the same way ${d.value_check.count > 2 ? `${d.value_check.count} times` : 'twice'}; still worth a glance at the stamp`
                       : 'Check this matches the stamp: the AI often misreads small values'}
                   </Text>
                 )}
@@ -130,12 +130,16 @@ function Candidate({ c, currency, onConfirm, onUseValue }) {
           <Alert status="warning" borderRadius="md" mt={2} alignItems="start">
             <AlertIcon />
             <Box fontSize="sm">
-              <Text fontWeight="semibold">The AI read this value two different ways</Text>
-              <Text>It can't read it reliably. Look at the stamp and pick the right one, or type it in below.</Text>
+              <Text fontWeight="semibold">
+                The AI read this value {d.value_check.readings.length} different ways
+                {d.value_check.count ? ` in ${d.value_check.count} attempts` : ''}
+              </Text>
+              <Text>It can't read it reliably. Look at the stamp: pick the right reading, or type it if none is right.</Text>
               <HStack mt={2} wrap="wrap">
                 {d.value_check.readings.map((v) => (
                   <Button key={v} size="xs" variant="outline" onClick={() => onUseValue(v)}>Use {v}</Button>
                 ))}
+                <Button size="xs" colorScheme="orange" onClick={onTypeValue}>None of these: type it</Button>
               </HStack>
             </Box>
           </Alert>
@@ -336,6 +340,10 @@ export default function ItemDetail() {
             {item.candidates.filter((c) => c.source !== 'design_match').map((c) => (
               <Candidate key={c.id} c={c} currency={item.value_currency}
                 onConfirm={(cid, answers) => run(() => api.confirm(item.id, { candidate_id: cid, answers }), 'Confirmed')}
+                onTypeValue={() => {
+                  const el = document.getElementById('denomination-input')
+                  if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.focus(); el.select() }
+                }}
                 onUseValue={(v) => {
                   setForm((f) => ({ ...f, denomination: v }))
                   toast({ status: 'info', title: `Denomination set to ${v}`, description: 'Check the rest below, then Save & confirm.' })
@@ -362,7 +370,7 @@ export default function ItemDetail() {
           <FormControl gridColumn="span 2"><FormLabel fontSize="sm">Title<SourceTag sources={item.field_sources} field="title" /></FormLabel>
             <Input size="sm" value={form.title} onChange={set('title')} /></FormControl>
           <FormControl><FormLabel fontSize="sm">Denomination<SourceTag sources={item.field_sources} field="denomination" /></FormLabel>
-            <Input size="sm" value={form.denomination} onChange={set('denomination')} /></FormControl>
+            <Input id="denomination-input" size="sm" value={form.denomination} onChange={set('denomination')} /></FormControl>
           <FormControl><FormLabel fontSize="sm">Kind</FormLabel>
             <Select size="sm" value={form.kind} onChange={set('kind')}>
               {meta?.kinds.map((k) => <option key={k} value={k}>{label(k)}</option>)}</Select></FormControl>

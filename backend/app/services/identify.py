@@ -168,24 +168,45 @@ def _photo_condition(guess) -> str:
     return "unknown"
 
 
+VALUE_CHECK_ROTATIONS = (90, 180, 270)
+
+
 def _value_check(front: Image, candidates: list, hints: dict) -> None:
-    """Read the value again from a rotated copy. Disagreement is a real sign the AI can't read it."""
+    """Read the value again from three rotated copies. Disagreement is a real sign the AI can't read it.
+
+    Each extra reading is a short, value-only prompt (about half a second locally). Agreement across
+    all readings is good evidence the value is readable, though not proof it's right.
+    """
     vision_cands = [c for c in candidates if c.source == "vision"]
     if not get_settings().value_check or not vision_cands or "denomination" in hints:
         return
     first = vision_cands[0].data.get("denomination") or ""
     if not first:
         return
-    try:
-        second = str(get_vision().read_value(images.work_jpeg(front.path, rotate_cw=90)).get("denomination") or "")
-    except VisionError as exc:
-        log.info("value check skipped: %s", exc)
-        return
-    if not second.strip():
-        check = {"readings": [first], "agree": None}  # second pass couldn't read it at all
+    vision = get_vision()
+    extra, answered = [], 0
+    for deg in VALUE_CHECK_ROTATIONS:
+        try:
+            reading = str(vision.read_value(images.work_jpeg(front.path, rotate_cw=deg)).get("denomination") or "")
+        except VisionError as exc:
+            log.info("value check reading at %s° skipped: %s", deg, exc)
+            continue
+        answered += 1
+        if reading.strip():
+            extra.append(reading.strip())
+
+    if not answered:
+        return  # every extra call failed: that says nothing about the value, so show no verdict
+    if not extra:
+        check = {"readings": [first], "agree": None, "count": 1}  # couldn't get a second reading
     else:
-        agree = normalise_value(first) == normalise_value(second)
-        check = {"readings": [first] if agree else [first, second], "agree": agree}
+        distinct, seen = [], set()
+        for r in [first, *extra]:
+            key = normalise_value(r)
+            if key not in seen:
+                seen.add(key)
+                distinct.append(r)
+        check = {"readings": distinct, "agree": len(distinct) == 1, "count": 1 + len(extra)}
     for c in vision_cands:
         c.data = {**c.data, "value_check": check}
 
