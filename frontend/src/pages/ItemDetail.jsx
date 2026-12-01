@@ -5,7 +5,7 @@ import {
   Stack, Text, Textarea, useToast, Link,
 } from '@chakra-ui/react'
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom'
-import { api, fmtValue, label } from '../api.js'
+import { api, conditionLabel, fmtValue, label } from '../api.js'
 import { guideFor } from '../checkGuides.js'
 
 const CANT_TELL = "Can't tell"
@@ -294,7 +294,9 @@ export default function ItemDetail() {
               {meta?.kinds.map((k) => <option key={k} value={k}>{label(k)}</option>)}</Select></FormControl>
           <FormControl><FormLabel fontSize="sm">Condition<SourceTag sources={item.field_sources} field="condition" /></FormLabel>
             <Select size="sm" value={form.condition} onChange={set('condition')}>
-              {meta?.conditions.map((k) => <option key={k} value={k}>{label(k)}</option>)}</Select></FormControl>
+              {meta?.conditions.map((k) => <option key={k} value={k}>{conditionLabel(k)}</option>)}</Select>
+            {['unused', 'unknown'].includes(form.condition) && <HowToCheck question="hinge condition" />}
+          </FormControl>
           <FormControl><FormLabel fontSize="sm">Quantity</FormLabel>
             <NumberInput size="sm" min={1} value={form.quantity}
               onChange={(v) => setForm((f) => ({ ...f, quantity: v }))}><NumberInputField /></NumberInput></FormControl>

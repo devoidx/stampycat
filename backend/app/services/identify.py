@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import SessionLocal
-from ..models import Candidate, Image, Item
+from ..models import MODEL_CONDITIONS, Candidate, Image, Item
 from . import images, provenance
 from .catalogue import get_providers
 from .vision import VisionError, get_vision
@@ -91,6 +91,18 @@ def _clean_questions(qs) -> list:
     return out
 
 
+def _photo_condition(guess) -> str:
+    """Map whatever the model said onto what a photo of the front can actually show."""
+    g = str(guess or "").strip().lower()
+    if g in MODEL_CONDITIONS:
+        return g
+    if g in ("mnh", "mounted_mint", "mint", "hinged", "mounted"):
+        return "unused"  # it can see unused, not the gum or hinge
+    if g in ("fine_used", "postally_used"):
+        return "used"
+    return "unknown"
+
+
 def _coerce_year(v):
     try:
         return int(v) if v not in (None, "") else None
@@ -154,8 +166,9 @@ def run_identification(item_id: int, use_hints: bool = False) -> None:
                 auto_rotated = rot
 
         if result:
-            if item.condition == "unknown" and result.get("condition_guess"):
-                item.condition = result["condition_guess"]
+            guess = _photo_condition(result.get("condition_guess"))
+            if item.condition == "unknown" and guess != "unknown":
+                item.condition = guess
                 provenance.mark(item, ["condition"], provenance.MODEL)
             if result.get("cancel_description") and not item.cancel_notes:
                 item.cancel_notes = result["cancel_description"]

@@ -271,3 +271,29 @@ def test_purge_unconfirms_items_that_lose_identity(client):
         provenance.purge_source(db, provenance.COLNECT)
     item = client.get(f"/api/items/{item_id}").json()
     assert item["title"] == "" and item["status"] == "candidates"
+
+
+@pytest.mark.parametrize("said,stored", [("mnh", "unused"), ("mounted_mint", "unused"), ("fine_used", "used"),
+                                         ("cto", "cto"), ("nonsense", "unknown")])
+def test_model_condition_limited_to_photo(client, monkeypatch, said, stored):
+    class Says(FakeVision):
+        def identify(self, jpeg, kind, hints=None):
+            return {**super().identify(jpeg, kind, hints), "condition_guess": said}
+
+    monkeypatch.setattr(identify, "get_vision", lambda: Says())
+    item = client.get(f"/api/items/{upload(client, stamp_png(10)).json()['id']}").json()
+    assert item["condition"] == stored
+    if stored != "unknown":
+        assert item["field_sources"]["condition"] == "model"
+
+
+def test_prompt_condition_rules():
+    from app.services.vision import _prompt
+    p = _prompt("stamp")
+    assert '"unknown", "used", "unused", "cto"' in p and "never claim mint-never-hinged" in p
+
+
+def test_user_can_still_set_mnh(client):
+    item_id = upload(client, stamp_png(11), identify="false").json()["id"]
+    r = client.patch(f"/api/items/{item_id}", json={"condition": "mnh"})
+    assert r.status_code == 200 and r.json()["field_sources"]["condition"] == "user"

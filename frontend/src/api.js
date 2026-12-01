@@ -49,6 +49,17 @@ export const api = {
 
 export const label = (s) => (s || '').replace(/_/g, ' ')
 
+export const CONDITION_LABELS = {
+  unknown: 'Unknown',
+  unused: 'Unused (hinge not checked)',
+  mnh: 'MNH: mint, never hinged',
+  mounted_mint: 'Mounted mint: unused, hinged',
+  used: 'Used',
+  fine_used: 'Fine used: light, neat postmark',
+  cto: 'CTO: cancelled to order',
+}
+export const conditionLabel = (c) => CONDITION_LABELS[c] || label(c)
+
 export const fmtValue = (lo, hi, cur = 'GBP') => {
   if (lo == null && hi == null) return '—'
   const f = new Intl.NumberFormat('en-GB', { style: 'currency', currency: cur })

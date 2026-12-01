@@ -58,7 +58,10 @@ Reference cues (use them, they are reliable):
 Return ONLY a JSON object with these keys:
 - "observations": string, what you can actually see (text, currency, portrait style, colour, perforations, postmark).
 - "kind": one of {kinds}.
-- "condition_guess": one of "mnh", "mounted_mint", "used", "fine_used", "cto", "unknown".
+- "condition_guess": one of "unknown", "used", "unused", "cto". Judge only what the front shows:
+  "used" if any postmark or cancellation is visible; "unused" if none is; "cto" only for a neat,
+  complete cancel on a stamp that otherwise looks unused; "unknown" if you cannot tell. You cannot
+  see gum or hinge marks, so never claim mint-never-hinged.
 - "cancel_description": postmark text and type if visible, otherwise "".
 - "pack_or_card_number": pack or PHQ card number if visible, otherwise "".
 - "rotation": degrees to rotate the image CLOCKWISE so the stamp's design and text read upright:
