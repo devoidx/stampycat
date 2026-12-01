@@ -24,6 +24,23 @@ const SOURCE_TAGS = {
   colnect: { label: 'Colnect', scheme: 'blue', tip: 'Catalog information courtesy of Colnect, an online collectors community.' },
 }
 
+// Fields of the edit form that a candidate can fill in. Only empty fields are filled, so anything
+// already on the item (e.g. your earlier corrections) wins over the candidate.
+const PREFILL = ['country', 'title', 'year', 'denomination', 'value_low', 'value_high']
+const prefillFrom = (own, data) => Object.fromEntries(
+  PREFILL.filter((k) => (own[k] === '' || own[k] == null) && data[k] != null && data[k] !== '').map((k) => [k, data[k]]),
+)
+
+const normalise = (values) => {
+  const out = {}
+  for (const [k, v] of Object.entries(values)) {
+    if (['year', 'quantity', 'album_id'].includes(k)) out[k] = v === '' || v == null ? null : parseInt(v, 10)
+    else if (['acquired_price', 'value_low', 'value_high'].includes(k)) out[k] = v === '' || v == null ? null : parseFloat(v)
+    else out[k] = v ?? ''
+  }
+  return out
+}
+
 function SourceTag({ sources, field }) {
   const t = SOURCE_TAGS[(sources || {})[field]]
   if (!t) return null
@@ -134,6 +151,10 @@ export default function ItemDetail() {
   const toast = useToast()
   const [item, setItem] = useState(null)
   const [form, setForm] = useState({})
+  // What the form started from: the item's own values, or for an unconfirmed item the top candidate.
+  // Only fields that differ from this are sent, so pre-filled AI values never count as yours.
+  const [base, setBase] = useState({})
+  const [baseCandidate, setBaseCandidate] = useState(null)
   const [meta, setMeta] = useState(null)
   const [albums, setAlbums] = useState([])
   const [activeImg, setActiveImg] = useState(0)
@@ -142,7 +163,12 @@ export default function ItemDetail() {
     try {
       const i = await api.item(id)
       setItem(i)
-      setForm(Object.fromEntries(EDITABLE.map((k) => [k, i[k] ?? ''])))
+      const own = Object.fromEntries(EDITABLE.map((k) => [k, i[k] ?? '']))
+      const top = i.status !== 'confirmed' ? i.candidates[0] : null
+      const start = top ? { ...own, ...prefillFrom(own, top.data) } : own
+      setBase(start)
+      setBaseCandidate(top ? top.id : null)
+      setForm(start)
     } catch (e) { toast({ status: 'error', title: e.message }) }
   }, [id, toast])
 
@@ -161,19 +187,16 @@ export default function ItemDetail() {
     }
   }
 
-  const cleanForm = () => {
-    const out = {}
-    for (const [k, v] of Object.entries(form)) {
-      if (['year', 'quantity', 'album_id'].includes(k)) out[k] = v === '' ? null : parseInt(v, 10)
-      else if (['acquired_price', 'value_low', 'value_high'].includes(k)) out[k] = v === '' ? null : parseFloat(v)
-      else out[k] = v
-    }
-    if (out.quantity == null) delete out.quantity
-    // Don't flip value_source to "manual" unless the values actually changed
-    if (out.value_low === item.value_low && out.value_high === item.value_high) {
-      delete out.value_low; delete out.value_high
-    }
-    return out
+  // Only the fields you changed from what the form started with
+  const changedFields = () => {
+    const now = normalise(form), was = normalise(base)
+    return Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(was[k])))
+  }
+
+  const save = () => {
+    const changes = changedFields()
+    if (!Object.keys(changes).length) { toast({ status: 'info', title: 'Nothing changed' }); return }
+    run(() => api.patch(item.id, changes), 'Saved')
   }
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }))
@@ -248,7 +271,13 @@ export default function ItemDetail() {
         )}
 
         <Divider />
-        <Heading size="sm">{item.status === 'confirmed' ? 'Details' : 'Or enter it yourself'}</Heading>
+        <Heading size="sm">{item.status === 'confirmed' ? 'Details' : baseCandidate ? 'Check and correct' : 'Enter it yourself'}</Heading>
+        {baseCandidate && (
+          <Text fontSize="xs" color="gray.500">
+            Pre-filled from the top suggestion. Change anything that's wrong, then <b>Save & confirm</b>.
+            Only the fields you change are recorded as yours.
+          </Text>
+        )}
         <Grid templateColumns="repeat(2, 1fr)" gap={3}>
           <FormControl><FormLabel fontSize="sm">Country<SourceTag sources={item.field_sources} field="country" /></FormLabel>
             <Input size="sm" list="countries" value={form.country} onChange={set('country')} />
@@ -290,17 +319,20 @@ export default function ItemDetail() {
         )}
         {item.value_source && <Text fontSize="xs" color="gray.500">Value source: {label(item.value_source)}. Interest figure only.</Text>}
         <HStack>
-          <Button size="sm" onClick={() => run(() => api.patch(item.id, cleanForm()), 'Saved')}>Save</Button>
+          <Button size="sm" onClick={save}>Save</Button>
           {item.status !== 'confirmed' && (
             <Button size="sm" colorScheme="purple" isDisabled={item.status === 'identifying'}
               title="Saves your edits, then re-runs identification treating country, denomination, year and title as fact"
-              onClick={() => run(() => api.identifyWithCorrections(item.id, cleanForm()), 'Re-identifying with your corrections')}>
+              onClick={() => run(() => api.identifyWithCorrections(item.id, changedFields()), 'Re-identifying with your corrections')}>
               Re-identify using my corrections
             </Button>
           )}
           {item.status !== 'confirmed' && (
             <Button size="sm" colorScheme="green"
-              onClick={() => run(() => api.confirm(item.id, { overrides: cleanForm() }), 'Confirmed')}>
+              onClick={() => run(() => api.confirm(item.id, {
+                ...(baseCandidate ? { candidate_id: baseCandidate } : {}),
+                overrides: changedFields(),
+              }), 'Confirmed')}>
               Save & confirm
             </Button>
           )}
