@@ -467,13 +467,17 @@ def _vision_cand(item):
 
 def test_value_check_agree_and_disagree(client, monkeypatch):
     item = client.get(f"/api/items/{upload(client, stamp_png(21)).json()['id']}").json()
-    assert _vision_cand(item)["data"]["value_check"] == {"readings": ["3p"], "agree": True}
+    assert _vision_cand(item)["data"]["value_check"] == {"readings": ["3p"], "agree": True, "count": 4}
 
-    class Unsure(FakeVision):
-        second_reading = "5p"
+    class Unsure(FakeVision):  # the three extra readings: two agree with the first, one doesn't
+        def __init__(self):
+            self.answers = iter(["3p", "5p", "3 p"])
+
+        def read_value(self, jpeg):
+            return {"denomination": next(self.answers)}
     monkeypatch.setattr(identify, "get_vision", lambda: Unsure())
     item = client.get(f"/api/items/{upload(client, stamp_png(22)).json()['id']}").json()
-    assert _vision_cand(item)["data"]["value_check"] == {"readings": ["3p", "5p"], "agree": False}
+    assert _vision_cand(item)["data"]["value_check"] == {"readings": ["3p", "5p"], "agree": False, "count": 4}
 
     class Blank(FakeVision):
         second_reading = ""
