@@ -63,6 +63,7 @@ class ItemOut(ItemSummary):
     acquired_from: str
     acquired_price: float | None
     value_source: str
+    field_sources: dict
     possible_duplicate_of: int | None
     error: str
     images: list[ImageOut]

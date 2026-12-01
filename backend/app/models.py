@@ -11,7 +11,7 @@ without calling the vision model again.
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -74,6 +74,9 @@ class Item(Base):
     value_high: Mapped[float | None] = mapped_column(Float)
     value_currency: Mapped[str] = mapped_column(String(3), default="GBP")
     value_source: Mapped[str] = mapped_column(String(30), default="")  # vision_estimate | catalogue | manual
+
+    # Where each tracked field came from: {"country": "model", "year": "user", ...}. See services/provenance.py
+    field_sources: Mapped[dict] = mapped_column(JSON, default=dict, server_default=text("'{}'"))
 
     possible_duplicate_of: Mapped[int | None] = mapped_column(Integer)
     error: Mapped[str] = mapped_column(Text, default="")

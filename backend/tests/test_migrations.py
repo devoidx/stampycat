@@ -16,9 +16,13 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
 from app.db import Base
-from app.migrate import BASELINE, run_migrations
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+
+from app.migrate import ALEMBIC_INI, BASELINE, run_migrations
 from app import models  # noqa: F401
 
+HEAD = ScriptDirectory.from_config(Config(str(ALEMBIC_INI))).get_current_head()
 EXPECTED = {"albums", "catalogue_entries", "items", "images", "candidates", "alembic_version"}
 
 
@@ -41,6 +45,20 @@ def _pg_engine():
 ENGINES = [pytest.param(_sqlite_engine, id="sqlite"), pytest.param(_pg_engine, id="postgres")]
 
 
+def _create_baseline_schema(engine):
+    """The schema exactly as revision 0001 defines it, without an alembic_version table."""
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    import importlib.util
+
+    path = next((ALEMBIC_INI.parent / "migrations" / "versions").glob("0001_*.py"))
+    spec = importlib.util.spec_from_file_location("baseline_0001", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+        mod.upgrade()  # the migration's `op.` calls run against this connection
+
+
 def _version(engine):
     with engine.connect() as c:
         return c.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
@@ -51,15 +69,17 @@ def test_fresh_database(make_engine):
     engine = make_engine()
     run_migrations(engine)
     assert EXPECTED <= set(inspect(engine).get_table_names())
-    assert _version(engine) == BASELINE
+    assert _version(engine) == HEAD
     run_migrations(engine)  # idempotent
-    assert _version(engine) == BASELINE
+    assert _version(engine) == HEAD
 
 
 @pytest.mark.parametrize("make_engine", ENGINES)
 def test_adopts_legacy_create_all_database(make_engine):
     engine = make_engine()
-    Base.metadata.create_all(engine)  # how databases were built before migrations
+    # How databases were built before migrations: the baseline (0001) schema via create_all.
+    # Build it from the 0001 migration's tables rather than today's models, which have moved on.
+    _create_baseline_schema(engine)
     with engine.begin() as c:
         c.execute(text("INSERT INTO albums (name, description) VALUES ('GB', '')"))
         c.execute(text(
@@ -72,9 +92,10 @@ def test_adopts_legacy_create_all_database(make_engine):
 
     run_migrations(engine)
 
-    assert _version(engine) == BASELINE
+    assert _version(engine) == HEAD  # stamped at baseline, then upgraded through later migrations
     with engine.connect() as c:
         assert c.execute(text("SELECT title FROM items")).scalar_one() == "Landscapes 4d Sussex"
+        assert c.execute(text("SELECT field_sources FROM items")).scalar_one() in ({}, "{}")
         assert c.execute(text("SELECT count(*) FROM albums")).scalar_one() == 1
 
 

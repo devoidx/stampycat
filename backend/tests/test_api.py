@@ -85,6 +85,8 @@ def test_full_flow(client):
     confirmed2 = client.post(f"/api/items/{item2['id']}/confirm",
                              json={"candidate_id": item2["candidates"][0]["id"]}).json()
     assert confirmed2["catalogue_entry_id"] == item["catalogue_entry_id"]
+    # A copy from an earlier confirmation keeps that item's sources, not "previous"
+    assert confirmed2["field_sources"]["title"] == "model"
 
     # Vision candidate for a different image gets enriched from the local catalogue
     item3 = client.get(f"/api/items/{upload(client, stamp_png(3)).json()['id']}").json()
@@ -196,3 +198,76 @@ def test_auto_rotate(client, monkeypatch):
     item = client.get(f"/api/items/{upload(client, stamp_png(5)).json()['id']}").json()
     assert (item["images"][0]["width"], item["images"][0]["height"]) == (360, 300)
     assert item["candidates"][0]["data"]["auto_rotated"] == 270
+
+
+def test_provenance_model_then_user_correction(client):
+    item_id = upload(client, stamp_png(6)).json()["id"]
+    item = client.get(f"/api/items/{item_id}").json()
+    # identification guessed condition and cancel
+    assert item["field_sources"] == {"condition": "model", "cancel_notes": "model"}
+    cand = [c for c in item["candidates"] if c["source"] == "vision"][0]
+
+    item = client.post(f"/api/items/{item_id}/confirm",
+                       json={"candidate_id": cand["id"], "overrides": {"year": 1972}}).json()
+    fs = item["field_sources"]
+    assert fs["country"] == fs["title"] == fs["denomination"] == fs["value"] == "model"
+    assert fs["year"] == "user"  # overridden at confirm
+
+    # Sending unchanged values (the UI posts the whole form) must not claim them as the user's
+    item = client.patch(f"/api/items/{item_id}", json={"country": item["country"], "notes": "x"}).json()
+    assert item["field_sources"]["country"] == "model"
+
+
+def test_provenance_hints_are_user(client):
+    item_id = upload(client, stamp_png(7), identify="false").json()["id"]
+    client.post(f"/api/items/{item_id}/identify?use_hints=true", json={"denomination": "½d"})
+    item = client.get(f"/api/items/{item_id}").json()
+    cand = [c for c in item["candidates"] if c["source"] == "vision"][0]
+    item = client.post(f"/api/items/{item_id}/confirm", json={"candidate_id": cand["id"]}).json()
+    assert item["field_sources"]["denomination"] == "user"
+    assert item["field_sources"]["title"] == "model"
+
+
+def test_purge_clears_only_that_source(client):
+    from app.db import SessionLocal
+    from app.models import CatalogueEntry, Item
+    from app.services import provenance
+
+    item_id = upload(client, stamp_png(8), identify="false").json()["id"]
+    client.post(f"/api/items/{item_id}/confirm",
+                json={"overrides": {"country": "Canada", "title": "Jubilee $2", "year": 1897}})
+    with SessionLocal() as db:
+        item = db.get(Item, item_id)
+        # pretend Colnect supplied the catalogue numbers and a catalogue entry
+        item.catalogue_refs = {"SG": "140"}
+        provenance.mark(item, ["catalogue_refs"], provenance.COLNECT)
+        entry = CatalogueEntry(country="Canada", issue_name="Jubilee $2", source="colnect")
+        db.add(entry)
+        db.flush()
+        item.catalogue_entry_id = entry.id
+        db.commit()
+
+        result = provenance.purge_source(db, provenance.COLNECT)
+        assert result == {"items_changed": 1, "fields_cleared": 1, "catalogue_entries_deleted": 1}
+
+    item = client.get(f"/api/items/{item_id}").json()
+    assert item["catalogue_refs"] == {} and "catalogue_refs" not in item["field_sources"]
+    assert item["catalogue_entry_id"] is None
+    assert item["title"] == "Jubilee $2" and item["field_sources"]["title"] == "user"  # untouched
+    assert item["status"] == "confirmed"
+
+
+def test_purge_unconfirms_items_that_lose_identity(client):
+    from app.db import SessionLocal
+    from app.models import Item
+    from app.services import provenance
+
+    item_id = upload(client, stamp_png(9), identify="false").json()["id"]
+    client.post(f"/api/items/{item_id}/confirm", json={"overrides": {"country": "USA", "title": "X"}})
+    with SessionLocal() as db:
+        item = db.get(Item, item_id)
+        provenance.mark(item, ["title"], provenance.COLNECT)
+        db.commit()
+        provenance.purge_source(db, provenance.COLNECT)
+    item = client.get(f"/api/items/{item_id}").json()
+    assert item["title"] == "" and item["status"] == "candidates"
