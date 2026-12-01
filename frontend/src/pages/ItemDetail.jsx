@@ -262,6 +262,23 @@ export default function ItemDetail() {
         )}
         {item.error && <Alert status="warning" borderRadius="md"><AlertIcon />{item.error}</Alert>}
 
+        {(() => {
+          const deg = item.candidates.find((c) => c.data.suggested_rotation)?.data.suggested_rotation
+          const front = item.images.find((im) => im.side === 'front') || item.images[0]
+          if (!deg || !front) return null
+          const how = deg === 180 ? 'upside down' : 'on its side'
+          return (
+            <Alert status="info" borderRadius="md" flexWrap="wrap" gap={2}>
+              <AlertIcon />
+              <Text flex="1">The AI thinks this photo is {how}. Rotate it {deg === 270 ? '90° anticlockwise' : deg === 90 ? '90° clockwise' : '180°'}?</Text>
+              <HStack>
+                <Button size="sm" colorScheme="blue" onClick={() => run(() => api.rotate(front.id, deg), 'Rotated')}>Rotate</Button>
+                <Button size="sm" variant="ghost" onClick={() => run(() => api.dismissRotation(item.id))}>It's fine</Button>
+              </HStack>
+            </Alert>
+          )
+        })()}
+
         {['pending', 'identifying'].includes(item.status) && (
           <HStack><Spinner size="sm" /><Text>Identifying…</Text></HStack>
         )}

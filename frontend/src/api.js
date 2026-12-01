@@ -61,6 +61,7 @@ export const api = {
   },
   imageUrl: (imageId, thumb = false, v = '') =>
     `/api/images/${imageId}?${new URLSearchParams({ ...(thumb ? { thumb: 1 } : {}), ...(v ? { v } : {}) })}`,
+  dismissRotation: (id) => req(`/api/items/${id}/dismiss-rotation`, { method: 'POST' }),
   rotate: (imageId, degrees) => req(`/api/images/${imageId}/rotate?degrees=${degrees}`, { method: 'POST' }),
 }
 

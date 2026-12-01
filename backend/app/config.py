@@ -28,8 +28,9 @@ class Settings(BaseSettings):
     # Perceptual-hash Hamming distance at or below which two images are flagged as likely duplicates
     duplicate_threshold: int = 6
 
-    # Rotate the stored image when the model says the stamp isn't upright
-    auto_rotate: bool = True
+    # Rotate the stored image automatically when the model says the stamp isn't upright. Off by
+    # default: models sometimes get it wrong, so normally it's offered as a suggestion you accept.
+    auto_rotate: bool = False
 
     # Countries you collect; used to bias the vision prompt
     focus_countries: str = "Great Britain,Canada,United States,Australia,New Zealand"
