@@ -42,12 +42,21 @@ export const api = {
     req(`/api/items/${id}/identify?use_hints=true`, json('POST', corrections)),
   confirm: (id, body) => req(`/api/items/${id}/confirm`, json('POST', body)),
   remove: (id) => req(`/api/items/${id}`, { method: 'DELETE' }),
-  albumPdfUrl: ({ albumId, country, includeValues, includeUnconfirmed }) => {
+  albumPdfUrl: ({ albumId, country, ...o }) => {
     const qs = new URLSearchParams()
     if (albumId) qs.set('album_id', albumId)
     if (country) qs.set('country', country)
-    if (includeValues) qs.set('include_values', 'true')
-    if (includeUnconfirmed) qs.set('include_unconfirmed', 'true')
+    if (o.title?.trim()) qs.set('title', o.title.trim())
+    const flags = {
+      cover: o.cover, include_unconfirmed: o.includeUnconfirmed, album_look: o.albumLook,
+      show_refs: o.showRefs, show_condition: o.showCondition, show_quantity: o.showQuantity,
+      include_values: o.includeValues, show_notes: o.showNotes,
+    }
+    for (const [k, v] of Object.entries(flags)) if (v !== undefined) qs.set(k, v ? 'true' : 'false')
+    if (o.groupBy) qs.set('group_by', o.groupBy)
+    if (o.pageSize) qs.set('page_size', o.pageSize)
+    if (o.orientation) qs.set('orientation', o.orientation)
+    if (o.perRow) qs.set('per_row', o.perRow)
     return `/api/export/album.pdf?${qs}`
   },
   imageUrl: (imageId, thumb = false, v = '') =>

@@ -1,10 +1,11 @@
 import { useEffect, useState, useCallback } from 'react'
 import {
-  Badge, Box, Button, Card, CardBody, Checkbox, Flex, HStack, Image, Input, Select, SimpleGrid, Stat,
-  StatGroup, StatLabel, StatNumber, Text, useToast, Wrap, WrapItem,
+  Badge, Box, Button, Card, CardBody, Flex, HStack, Image, Input, Select, SimpleGrid, Stat,
+  StatGroup, StatLabel, StatNumber, Text, useDisclosure, useToast, Wrap, WrapItem,
 } from '@chakra-ui/react'
 import { Link as RouterLink } from 'react-router-dom'
 import { api, fmtValue, label } from '../api.js'
+import ExportPdfDialog from '../components/ExportPdfDialog.jsx'
 
 const STATUS_COLOUR = {
   pending: 'gray', identifying: 'blue', candidates: 'orange', confirmed: 'green', failed: 'red',
@@ -18,7 +19,7 @@ export default function Collection() {
   const [meta, setMeta] = useState(null)
   const [filters, setFilters] = useState({ album_id: '', country: '', status: '', kind: '', q: '' })
   const [newAlbum, setNewAlbum] = useState('')
-  const [pdfValues, setPdfValues] = useState(false)
+  const pdfDialog = useDisclosure()
 
   const load = useCallback(async () => {
     try {
@@ -89,16 +90,7 @@ export default function Collection() {
           <Input size="sm" placeholder="Search title / notes" value={filters.q} onChange={set('q')} w="56" />
         </WrapItem>
         <WrapItem>
-          <HStack borderWidth="1px" borderRadius="md" px={2} py={1}>
-            <Button size="sm" as="a" colorScheme="brand" variant="outline"
-              href={api.albumPdfUrl({ albumId: filters.album_id, country: filters.country, includeValues: pdfValues })}
-              title="Printable album of confirmed items, using the album and country filters">
-              Export PDF
-            </Button>
-            <Checkbox size="sm" isChecked={pdfValues} onChange={(e) => setPdfValues(e.target.checked)}>
-              with values
-            </Checkbox>
-          </HStack>
+          <Button size="sm" colorScheme="brand" variant="outline" onClick={pdfDialog.onOpen}>Export PDF…</Button>
         </WrapItem>
         <WrapItem>
           <HStack>
@@ -140,6 +132,9 @@ export default function Collection() {
           ))}
         </SimpleGrid>
       )}
+      <ExportPdfDialog isOpen={pdfDialog.isOpen} onClose={pdfDialog.onClose}
+        albumId={filters.album_id} country={filters.country}
+        albumName={albums.find((a) => String(a.id) === String(filters.album_id))?.name} />
     </Box>
   )
 }
