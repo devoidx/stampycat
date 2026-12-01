@@ -72,8 +72,10 @@ def abs_path(rel_path: str) -> Path:
 
 
 def delete_files(*rel_paths: str) -> None:
+    from .design_match import delete_cached  # local import: design_match imports this module
     for rel in rel_paths:
         (get_settings().media_root / rel).unlink(missing_ok=True)
+    delete_cached(*rel_paths)
 
 
 def hamming(a: str, b: str) -> int:

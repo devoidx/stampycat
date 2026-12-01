@@ -413,3 +413,45 @@ def test_prompt_denomination_reading_rules():
     from app.services.vision import _prompt
     p = _prompt("stamp")
     assert 'never "1d 1/2"' in p and '"2/6" is 2s 6d' in p
+
+
+
+def _photo_bytes(img) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=88)
+    return buf.getvalue()
+
+
+def test_design_matching_end_to_end(client, monkeypatch):
+    from tests.test_design_match import design, photograph
+
+    class Silent(FakeVision):  # no AI candidates, so only matches show
+        def identify(self, jpeg, kind, hints=None):
+            return {**super().identify(jpeg, kind, hints), "candidates": []}
+
+    monkeypatch.setattr(identify, "get_vision", lambda: Silent())
+    first = upload(client, _photo_bytes(photograph(design(101), seed=1))).json()["id"]
+    client.post(f"/api/items/{first}/confirm",
+                json={"overrides": {"country": "Great Britain", "title": "Wilding ½d orange-red", "year": 1953,
+                                    "denomination": "½d"}})
+
+    # A different copy of the same stamp: different postmark, background, rotation
+    copy = client.get(f"/api/items/{upload(client, _photo_bytes(photograph(design(101), seed=2, rotate=90, background=(190, 190, 180)))).json()['id']}").json()
+    top = copy["candidates"][0]
+    assert top["source"] == "local_match" and "Same printed design" in top["data"]["reasoning"]
+    assert top["data"]["denomination"] == "½d" and top["data"]["matched_item_id"] == first
+    assert copy["possible_duplicate_of"] == first
+    confirmed = client.post(f"/api/items/{copy['id']}/confirm", json={"candidate_id": top["id"]}).json()
+    assert confirmed["title"] == "Wilding ½d orange-red"
+
+    # Same design in another colour: reported as the same series, and can't be confirmed as it
+    blue = client.get(f"/api/items/{upload(client, _photo_bytes(photograph(design(101, colour=(40, 60, 190)), seed=3))).json()['id']}").json()
+    assert [c["source"] for c in blue["candidates"]] == ["design_match"]
+    assert "different colour" in blue["candidates"][0]["data"]["reasoning"]
+    assert blue["possible_duplicate_of"] is None
+    r = client.post(f"/api/items/{blue['id']}/confirm", json={"candidate_id": blue["candidates"][0]["id"]})
+    assert r.status_code == 422
+
+    # An unrelated design matches nothing
+    other = client.get(f"/api/items/{upload(client, _photo_bytes(photograph(design(202), seed=4))).json()['id']}").json()
+    assert other["candidates"] == []

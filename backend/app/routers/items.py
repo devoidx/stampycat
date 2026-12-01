@@ -167,6 +167,9 @@ def confirm(item_id: int, body: ConfirmIn, db: Session = Depends(get_db)):
         cand = db.get(Candidate, body.candidate_id)
         if not cand or cand.item_id != item.id:
             raise HTTPException(404, "Candidate not found for this item")
+        if cand.source == "design_match":
+            raise HTTPException(422, "That's a different stamp in the same series (different colour); "
+                                     "enter this one's details instead")
         d = cand.data
         item.country = d.get("country") or ""
         item.title = d.get("title") or ""
