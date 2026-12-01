@@ -153,17 +153,20 @@ def run_identification(item_id: int, use_hints: bool = False) -> None:
                 return
             item.error = f"Vision model failed ({exc}); showing local matches only."
 
-        auto_rotated = 0
-        if result and get_settings().auto_rotate:
+        auto_rotated = suggested_rotation = 0
+        if result:
             try:
                 rot = int(result.get("rotation") or 0) % 360
             except (TypeError, ValueError):
                 rot = 0
             if rot in (90, 180, 270):
-                stored = images.rotate_stored(front.path, front.thumb_path, rot)
-                front.path, front.thumb_path, front.phash = stored.path, stored.thumb_path, stored.phash
-                front.width, front.height = stored.width, stored.height
-                auto_rotated = rot
+                if get_settings().auto_rotate:
+                    stored = images.rotate_stored(front.path, front.thumb_path, rot)
+                    front.path, front.thumb_path, front.phash = stored.path, stored.thumb_path, stored.phash
+                    front.width, front.height = stored.width, stored.height
+                    auto_rotated = rot
+                else:
+                    suggested_rotation = rot  # offered in the UI; nothing changes unless accepted
 
         if result:
             guess = _photo_condition(result.get("condition_guess"))
@@ -191,6 +194,8 @@ def run_identification(item_id: int, use_hints: bool = False) -> None:
                     data["used_hints"] = hints
                 if auto_rotated:
                     data["auto_rotated"] = auto_rotated
+                if suggested_rotation:
+                    data["suggested_rotation"] = suggested_rotation
                 candidates.append(Candidate(
                     source="vision", confidence=float(c.get("confidence") or 0),
                     data=_enrich(db, data), questions=_clean_questions(c.get("questions")),

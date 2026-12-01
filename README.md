@@ -11,7 +11,7 @@ Runs entirely on your own hardware with a local model (Ollama) if you have a sui
 - **Corrections feed back in.** If it misreads something (usually a small denomination), fix that field and click *Re-identify using my corrections*. Your values are treated as fact.
 - **A local catalogue that grows.** Every identification you confirm becomes a catalogue entry. Later copies of the same design are matched by perceptual hash before the model is asked.
 - **Printable PDF album.** *Export PDF…* on the album page (it follows the album and country filters). Options: A4 or US Letter, portrait or landscape, 2–5 stamps per row, a printed-album look with a box round each stamp, a custom title, cover page on or off, grouping by album or country, and which caption lines to show (catalogue numbers, condition, quantity, notes, rough values). Your last choices are remembered in your browser.
-- **Duplicate detection, auto-rotation, albums, filters and a rough collection value.**
+- **Duplicate detection, rotation suggestions, albums, filters and a rough collection value.**
 - **Every value shows where it came from:** typed by you, suggested by the AI, or copied from a stamp you confirmed earlier, so you know which fields to double-check.
 
 ## What it doesn't do (yet)
@@ -91,7 +91,7 @@ All settings are in `.env`; see `.env.example`. The main ones:
 | `OLLAMA_NUM_CTX` | `4096` | Context window; images are sent at 1024 px, about 1,000–1,300 tokens |
 | `FOCUS_COUNTRIES` | GB, CA, US, AU, NZ | Biases the prompt |
 | `VALUE_CURRENCY` | `GBP` | Currency for rough values |
-| `AUTO_ROTATE` | `true` | Rotate stored images to upright |
+| `AUTO_ROTATE` | `false` | `false`: offer to rotate photos the AI thinks are on their side. `true`: rotate automatically (models sometimes get this wrong) |
 
 ## Development
 

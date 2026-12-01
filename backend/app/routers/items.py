@@ -243,8 +243,25 @@ def rotate_image(image_id: int, degrees: int = 90, db: Session = Depends(get_db)
         raise HTTPException(422, str(exc)) from exc
     img.path, img.thumb_path, img.phash = stored.path, stored.thumb_path, stored.phash
     img.width, img.height = stored.width, stored.height
+    if img.side == "front":
+        _clear_rotation_suggestion(db.get(Item, img.item_id))
     db.commit()
     return _out(db.get(Item, img.item_id))
+
+
+def _clear_rotation_suggestion(item: Item) -> None:
+    for cand in item.candidates:
+        if "suggested_rotation" in (cand.data or {}):
+            cand.data = {k: v for k, v in cand.data.items() if k != "suggested_rotation"}
+
+
+@router.post("/items/{item_id}/dismiss-rotation", response_model=ItemOut)
+def dismiss_rotation(item_id: int, db: Session = Depends(get_db)):
+    """The photo is fine as it is: forget the model's rotation suggestion."""
+    item = _get(db, item_id)
+    _clear_rotation_suggestion(item)
+    db.commit()
+    return _out(item)
 
 
 @router.get("/stats", response_model=Stats)

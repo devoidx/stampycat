@@ -190,15 +190,43 @@ def test_manual_rotate(client):
     assert client.post(f"/api/images/{img['id']}/rotate?degrees=45").status_code == 422
 
 
-def test_auto_rotate(client, monkeypatch):
+def test_rotation_is_suggested_not_applied(client, monkeypatch):
     class Sideways(FakeVision):
         def identify(self, jpeg, kind, hints=None):
             return {**super().identify(jpeg, kind, hints), "rotation": 270}
 
     monkeypatch.setattr(identify, "get_vision", lambda: Sideways())
     item = client.get(f"/api/items/{upload(client, stamp_png(5)).json()['id']}").json()
+    img = item["images"][0]
+    assert (img["width"], img["height"]) == (300, 360)  # photo untouched
+    vision = [c for c in item["candidates"] if c["source"] == "vision"][0]
+    assert vision["data"]["suggested_rotation"] == 270
+
+    # Accepting it (rotating the front) clears the suggestion
+    item = client.post(f"/api/images/{img['id']}/rotate?degrees=270").json()
     assert (item["images"][0]["width"], item["images"][0]["height"]) == (360, 300)
-    assert item["candidates"][0]["data"]["auto_rotated"] == 270
+    assert all("suggested_rotation" not in c["data"] for c in item["candidates"])
+
+    # Dismissing clears it without touching the photo
+    item = client.get(f"/api/items/{upload(client, stamp_png(6)).json()['id']}").json()
+    item = client.post(f"/api/items/{item['id']}/dismiss-rotation").json()
+    assert all("suggested_rotation" not in c["data"] for c in item["candidates"])
+    assert (item["images"][0]["width"], item["images"][0]["height"]) == (300, 360)
+
+
+def test_auto_rotate_when_enabled(client, monkeypatch):
+    from app.config import get_settings
+
+    class Sideways(FakeVision):
+        def identify(self, jpeg, kind, hints=None):
+            return {**super().identify(jpeg, kind, hints), "rotation": 90}
+
+    monkeypatch.setattr(identify, "get_vision", lambda: Sideways())
+    monkeypatch.setattr(get_settings(), "auto_rotate", True)
+    item = client.get(f"/api/items/{upload(client, stamp_png(7)).json()['id']}").json()
+    assert (item["images"][0]["width"], item["images"][0]["height"]) == (360, 300)
+    vision = [c for c in item["candidates"] if c["source"] == "vision"][0]
+    assert vision["data"]["auto_rotated"] == 90
 
 
 def test_provenance_model_then_user_correction(client):
