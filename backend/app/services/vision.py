@@ -110,6 +110,8 @@ def _extract_json(text: str) -> dict:
 class VisionProvider(Protocol):
     def identify(self, jpeg: bytes, kind: str, hints: dict | None = None) -> dict: ...
 
+    def read_value(self, jpeg: bytes) -> dict: ...
+
 
 def _prompt(kind: str, hints: dict | None = None) -> str:
     from ..models import ITEM_KINDS
@@ -124,22 +126,35 @@ def _prompt(kind: str, hints: dict | None = None) -> str:
     return prompt
 
 
+# Second, independent reading of just the face value, used to detect when the model can't read it.
+# The image it gets is rotated, so the two readings aren't simply the same pass twice.
+VALUE_PROMPT = """Read the face value (denomination) printed on this postage stamp. The photo may be
+rotated; read the stamp's own lettering in whatever direction it runs.
+
+Rules for pre-decimal values: numbers printed one ABOVE the other are a fraction (a small 1 over a 2
+is ½, so "½d"); a slash between numbers is shillings/pence ("2/6" is 2s 6d). The value is usually
+printed in one or more corners; read them all.
+
+Return ONLY a JSON object: {"denomination": "the value exactly as printed, e.g. ½d, 4d, 2/6, 3p, 2 CENTS, $2"}
+If you cannot read it, return {"denomination": ""}."""
+
+
 class AnthropicVision:
     URL = "https://api.anthropic.com/v1/messages"
 
-    def identify(self, jpeg: bytes, kind: str, hints: dict | None = None) -> dict:
+    def _ask(self, jpeg: bytes, prompt: str, max_tokens: int) -> dict:
         s = get_settings()
         if not s.anthropic_api_key:
             raise VisionError("ANTHROPIC_API_KEY not set")
         body = {
             "model": s.anthropic_model,
-            "max_tokens": 2048,
+            "max_tokens": max_tokens,
             "messages": [{
                 "role": "user",
                 "content": [
                     {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                                  "data": base64.b64encode(jpeg).decode()}},
-                    {"type": "text", "text": _prompt(kind, hints)},
+                    {"type": "text", "text": prompt},
                 ],
             }],
         }
@@ -151,17 +166,25 @@ class AnthropicVision:
         text = "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
         return _extract_json(text)
 
+    def identify(self, jpeg: bytes, kind: str, hints: dict | None = None) -> dict:
+        return self._ask(jpeg, _prompt(kind, hints), 2048)
+
+    def read_value(self, jpeg: bytes) -> dict:
+        return self._ask(jpeg, VALUE_PROMPT, 100)
+
 
 class OllamaVision:
-    def identify(self, jpeg: bytes, kind: str, hints: dict | None = None) -> dict:
+    def _ask(self, jpeg: bytes, prompt: str, max_tokens: int | None = None) -> dict:
         s = get_settings()
+        options = {"num_ctx": s.ollama_num_ctx, "temperature": 0.1}
+        if max_tokens:
+            options["num_predict"] = max_tokens
         body = {
             "model": s.ollama_model,
             "stream": False,
             "format": "json",
-            "options": {"num_ctx": s.ollama_num_ctx, "temperature": 0.1},
-            "messages": [{"role": "user", "content": _prompt(kind, hints),
-                          "images": [base64.b64encode(jpeg).decode()]}],
+            "options": options,
+            "messages": [{"role": "user", "content": prompt, "images": [base64.b64encode(jpeg).decode()]}],
         }
         try:
             r = httpx.post(f"{s.ollama_url.rstrip('/')}/api/chat", json=body, timeout=s.vision_timeout_s)
@@ -171,6 +194,12 @@ class OllamaVision:
             raise VisionError(f"Ollama {r.status_code}: {r.text[:300]}")
         return _extract_json(r.json().get("message", {}).get("content", ""))
 
+    def identify(self, jpeg: bytes, kind: str, hints: dict | None = None) -> dict:
+        return self._ask(jpeg, _prompt(kind, hints))
+
+    def read_value(self, jpeg: bytes) -> dict:
+        return self._ask(jpeg, VALUE_PROMPT, 100)
+
 
 class StubVision:
     """Offline provider: returns an empty result so items land in 'candidates' for manual entry."""
@@ -179,7 +208,19 @@ class StubVision:
         return {"kind": kind, "condition_guess": "unknown", "cancel_description": "",
                 "pack_or_card_number": "", "candidates": []}
 
+    def read_value(self, jpeg: bytes) -> dict:
+        return {"denomination": ""}
+
 
 def get_vision() -> VisionProvider:
     name = get_settings().vision_provider.lower()
     return {"anthropic": AnthropicVision, "ollama": OllamaVision, "stub": StubVision}.get(name, StubVision)()
+
+
+def normalise_value(v) -> str:
+    """Loose form for comparing two readings of the same value: '1/2 d' == '½d', '2 CENTS' == '2c'."""
+    s = str(v or "").lower().strip()
+    for a, b in (("1/2", "½"), (" 1/2", "½"), ("cents", "c"), ("cent", "c"), ("pence", "d"),
+                 ("penny", "d"), ("¢", "c"), (".", ""), (" ", "")):
+        s = s.replace(a, b)
+    return s

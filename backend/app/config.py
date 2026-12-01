@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     duplicate_threshold: int = 6
     # Match new photos against confirmed stamps by printed design (CPU, OpenCV); see design_match.py
     design_matching: bool = True
+    # Read the face value a second time from a rotated copy; if the readings differ, warn that
+    # the AI can't read it. Adds one short model call per identification.
+    value_check: bool = True
     design_match_min_details: int = 0      # 0 = built-in default (40)
     design_match_same_colour: float = 0.0  # 0 = built-in default (0.6)
 

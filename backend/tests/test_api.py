@@ -28,6 +28,10 @@ def stamp_png(seed: int = 0) -> bytes:
 
 class FakeVision:
     last_hints = None
+    second_reading = "3p"  # agrees with the candidate below unless a test changes it
+
+    def read_value(self, jpeg):
+        return {"denomination": self.second_reading}
 
     def identify(self, jpeg, kind, hints=None):
         FakeVision.last_hints = hints
@@ -455,3 +459,60 @@ def test_design_matching_end_to_end(client, monkeypatch):
     # An unrelated design matches nothing
     other = client.get(f"/api/items/{upload(client, _photo_bytes(photograph(design(202), seed=4))).json()['id']}").json()
     assert other["candidates"] == []
+
+
+def _vision_cand(item):
+    return [c for c in item["candidates"] if c["source"] == "vision"][0]
+
+
+def test_value_check_agree_and_disagree(client, monkeypatch):
+    item = client.get(f"/api/items/{upload(client, stamp_png(21)).json()['id']}").json()
+    assert _vision_cand(item)["data"]["value_check"] == {"readings": ["3p"], "agree": True}
+
+    class Unsure(FakeVision):
+        second_reading = "5p"
+    monkeypatch.setattr(identify, "get_vision", lambda: Unsure())
+    item = client.get(f"/api/items/{upload(client, stamp_png(22)).json()['id']}").json()
+    assert _vision_cand(item)["data"]["value_check"] == {"readings": ["3p", "5p"], "agree": False}
+
+    class Blank(FakeVision):
+        second_reading = ""
+    monkeypatch.setattr(identify, "get_vision", lambda: Blank())
+    item = client.get(f"/api/items/{upload(client, stamp_png(23)).json()['id']}").json()
+    assert _vision_cand(item)["data"]["value_check"]["agree"] is None
+
+
+def test_value_check_skipped_when_user_gave_value_or_disabled(client, monkeypatch):
+    calls = []
+
+    class Counting(FakeVision):
+        def read_value(self, jpeg):
+            calls.append(1)
+            return {"denomination": "9p"}
+    monkeypatch.setattr(identify, "get_vision", lambda: Counting())
+    item_id = upload(client, stamp_png(24), identify="false").json()["id"]
+    client.post(f"/api/items/{item_id}/identify?use_hints=true", json={"denomination": "½d"})
+    assert calls == []  # the user's value is a fact; no point second-guessing it
+
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "value_check", False)
+    item = client.get(f"/api/items/{upload(client, stamp_png(25)).json()['id']}").json()
+    assert calls == [] and "value_check" not in _vision_cand(item)["data"]
+
+
+def test_value_check_survives_model_failure(client, monkeypatch):
+    from app.services.vision import VisionError
+
+    class Flaky(FakeVision):
+        def read_value(self, jpeg):
+            raise VisionError("timeout")
+    monkeypatch.setattr(identify, "get_vision", lambda: Flaky())
+    item = client.get(f"/api/items/{upload(client, stamp_png(26)).json()['id']}").json()
+    assert item["status"] == "candidates" and "value_check" not in _vision_cand(item)["data"]
+
+
+@pytest.mark.parametrize("a,b,same", [("½d", "1/2d", True), ("1/2 d", "½D", True), ("2 CENTS", "2c", True),
+                                      ("1½d", "½d", False), ("2/6", "2½", False), ("$2", "$2.", True)])
+def test_normalise_value(a, b, same):
+    from app.services.vision import normalise_value
+    assert (normalise_value(a) == normalise_value(b)) is same

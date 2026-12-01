@@ -57,9 +57,11 @@ def store_upload(data: bytes) -> StoredImage:
     )
 
 
-def work_jpeg(rel_path: str) -> bytes:
-    """Downscaled JPEG bytes for the vision model."""
+def work_jpeg(rel_path: str, rotate_cw: int = 0) -> bytes:
+    """Downscaled JPEG bytes for the vision model, optionally rotated clockwise (not stored)."""
     img = PILImage.open(_media_root() / rel_path)
+    if rotate_cw:
+        img = img.rotate(-rotate_cw, expand=True)
     edge = get_settings().vision_max_edge
     img.thumbnail((edge, edge))
     buf = io.BytesIO()
