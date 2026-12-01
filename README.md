@@ -10,7 +10,7 @@ Runs entirely on your own hardware with a local model (Ollama) if you have a sui
 - **Identification as candidates, not verdicts.** The model records what it can see (text, currency, portrait style), proposes up to three candidates with reasoning, and lists the questions a photo can't answer (watermark, perforation gauge, phosphor bands, gum). Each question has a *How do I check this?* guide and a *Can't tell* option.
 - **Corrections feed back in.** If it misreads something (usually a small denomination), fix that field and click *Re-identify using my corrections*. Your values are treated as fact.
 - **A local catalogue that grows.** Every identification you confirm becomes a catalogue entry. Later copies of the same design are matched by perceptual hash before the model is asked.
-- **Printable PDF album.** A4 pages grouped by album and country, with each stamp's photo and caption (title, year, denomination, catalogue numbers, condition). Values only if you ask for them. Use the *Export PDF* button, which follows the album and country filters.
+- **Printable PDF album.** *Export PDF…* on the album page (it follows the album and country filters). Options: A4 or US Letter, portrait or landscape, 2–5 stamps per row, a printed-album look with a box round each stamp, a custom title, cover page on or off, grouping by album or country, and which caption lines to show (catalogue numbers, condition, quantity, notes, rough values). Your last choices are remembered in your browser.
 - **Duplicate detection, auto-rotation, albums, filters and a rough collection value.**
 - **Every value shows where it came from:** typed by you, suggested by the AI, or copied from a stamp you confirmed earlier, so you know which fields to double-check.
 

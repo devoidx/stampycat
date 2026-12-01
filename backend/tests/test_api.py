@@ -16,7 +16,8 @@ from app.services import identify  # noqa: E402
 
 
 def stamp_png(seed: int = 0) -> bytes:
-    img = Image.new("RGB", (300, 360), (200, 30 + seed * 40, 40))
+    seed = seed % 15  # keep the drawing coordinates valid
+    img = Image.new("RGB", (300, 360), (200, (30 + seed * 40) % 256, 40))
     d = ImageDraw.Draw(img)
     d.ellipse((60 + seed * 10, 80, 240, 260), fill=(240, 230, 200))
     d.rectangle((20, 300, 120 + seed * 30, 340), fill=(20, 20, 20))
@@ -351,3 +352,30 @@ def test_pdf_empty_and_colnect_attribution(client):
         db.commit()
     text = _pdf_text(client.get("/api/export/album.pdf?country=New Zealand").content)
     assert "Catalog information courtesy of Colnect, an online collectors community." in text
+
+
+def test_pdf_options(client):
+    from pypdf import PdfReader
+    album = client.post("/api/albums", json={"name": "Options test"}).json()
+    for seed, t in ((16, "Alpha"), (17, "Beta"), (18, "Gamma"), (19, "Delta"), (20, "Epsilon")):
+        _confirmed(client, seed, country="Australia", title=t, year=1960, denomination="5d",
+                   condition="used", notes="Plate flaw top left" if t == "Alpha" else "",
+                   catalogue_refs={"SG": "300"}, album_id=album["id"])
+    base = f"/api/export/album.pdf?album_id={album['id']}"
+
+    page = PdfReader(io.BytesIO(client.get(base + "&page_size=letter&orientation=landscape").content)).pages[0]
+    w, h = float(page.mediabox.width), float(page.mediabox.height)
+    assert (round(w), round(h)) == (792, 612)  # US Letter landscape, in points
+
+    text = _pdf_text(client.get(base + "&show_refs=false&show_condition=false&show_notes=true"
+                                       "&title=My%20Aussies&cover=false").content)
+    assert "SG 300" not in text and "Used" not in text and "Plate flaw top left" in text
+    assert "My Aussies" in text and "5 items from" not in text  # no cover page
+
+    reader = PdfReader(io.BytesIO(client.get(base + "&cover=false&per_row=5").content))
+    assert len(reader.pages) == 1  # five in one row, no cover
+
+    assert client.get(base + "&album_look=true").status_code == 200
+    assert client.get(base + "&group_by=country").status_code == 200
+    assert client.get(base + "&per_row=7").status_code == 422
+    assert client.get(base + "&page_size=a3").status_code == 422
