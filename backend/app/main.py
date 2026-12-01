@@ -4,7 +4,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy import update
 
-from .db import Base, SessionLocal, engine
+from .db import SessionLocal, engine
+from .migrate import run_migrations
 from .models import Item
 from .routers import albums, items
 
@@ -13,8 +14,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # v0: create tables directly. Switch to Alembic before the schema starts changing under real data.
-    Base.metadata.create_all(engine)
+    run_migrations(engine)
     # Anything stuck mid-identification from a previous run (container restart) gets reset.
     with SessionLocal() as db:
         db.execute(update(Item).where(Item.status == "identifying")

@@ -110,6 +110,8 @@ backend/app/
   services/identify.py   pipeline: local hash match → vision model → catalogue enrichment
   services/catalogue.py  local catalogue (+ placeholder for external sources)
   services/images.py     storage, thumbnails, perceptual hashes, rotation
+  migrate.py             runs migrations at startup; adopts pre-migration databases
+backend/migrations/      Alembic migration scripts
 frontend/src/
   pages/                 Collection, Upload, ItemDetail
   checkGuides.js         the "How do I check this?" guides
@@ -117,7 +119,20 @@ frontend/src/
 
 Stack: FastAPI, SQLAlchemy, PostgreSQL 16, React 18, Chakra UI, Ollama.
 
-Known technical debt: the schema is created with `create_all` (no migrations yet), and identification runs as in-process background tasks.
+### Database migrations
+
+The schema is managed with Alembic and migrations run automatically when the backend starts. Databases created before migrations existed are detected and adopted at the baseline revision without being changed.
+
+After changing `models.py`, generate and review a migration:
+
+```bash
+cd backend
+DATABASE_URL=postgresql+psycopg://user:pass@host/db alembic revision --autogenerate -m "describe the change"
+```
+
+`tests/test_migrations.py` fails if the models and migrations get out of step. Set `PG_TEST_URL` to also run the migration tests against Postgres.
+
+Known technical debt: identification runs as in-process background tasks.
 
 ## Contributing
 
