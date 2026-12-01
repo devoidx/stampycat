@@ -1,0 +1,198 @@
+import io
+import os
+import tempfile
+
+_tmp = tempfile.mkdtemp()
+os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
+os.environ["MEDIA_ROOT"] = f"{_tmp}/media"
+os.environ["VISION_PROVIDER"] = "stub"
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from PIL import Image, ImageDraw  # noqa: E402
+
+from app.main import app  # noqa: E402
+from app.services import identify  # noqa: E402
+
+
+def stamp_png(seed: int = 0) -> bytes:
+    img = Image.new("RGB", (300, 360), (200, 30 + seed * 40, 40))
+    d = ImageDraw.Draw(img)
+    d.ellipse((60 + seed * 10, 80, 240, 260), fill=(240, 230, 200))
+    d.rectangle((20, 300, 120 + seed * 30, 340), fill=(20, 20, 20))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+class FakeVision:
+    last_hints = None
+
+    def identify(self, jpeg, kind, hints=None):
+        FakeVision.last_hints = hints
+        return {
+            "kind": kind, "condition_guess": "used", "cancel_description": "Wavy line machine cancel",
+            "pack_or_card_number": "",
+            "candidates": [{
+                "country": "Great Britain", "title": "Machin definitive 3p ultramarine", "year": 1971,
+                "denomination": "3p", "catalogue_refs": {"SG": "X855"}, "value_low": 0.05, "value_high": 0.2,
+                "confidence": 0.7, "reasoning": "Machin head, decimal 3p",
+                "questions": [{"question": "How many phosphor bands?", "options": ["1 centre", "2"],
+                               "why": "Separates the varieties"}],
+            }],
+        }
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setattr(identify, "get_vision", lambda: FakeVision())
+    with TestClient(app) as c:
+        yield c
+
+
+def upload(client, data, **form):
+    return client.post("/api/items", files={"front": ("s.png", data, "image/png")},
+                       data={"kind": "stamp", **form})
+
+
+def test_full_flow(client):
+    album = client.post("/api/albums", json={"name": "GB Machins"}).json()
+    r = upload(client, stamp_png(0), album_id=album["id"])
+    assert r.status_code == 201, r.text
+    item_id = r.json()["id"]
+
+    item = client.get(f"/api/items/{item_id}").json()
+    assert item["status"] == "candidates"
+    assert item["condition"] == "used"
+    assert "Wavy" in item["cancel_notes"]
+    cand = item["candidates"][0]
+    assert cand["source"] == "vision" and cand["questions"]
+
+    r = client.post(f"/api/items/{item_id}/confirm",
+                    json={"candidate_id": cand["id"], "answers": {"How many phosphor bands?": "2"}})
+    assert r.status_code == 200, r.text
+    item = r.json()
+    assert item["status"] == "confirmed" and item["catalogue_entry_id"]
+    assert "phosphor bands?: 2" in item["notes"]
+
+    # Thumbnail served
+    assert client.get(f"/api/images/{item['images'][0]['id']}?thumb=1").status_code == 200
+
+    # Same image again → local match ranked first, duplicate flagged, reuses catalogue entry
+    item2 = client.get(f"/api/items/{upload(client, stamp_png(0)).json()['id']}").json()
+    assert item2["candidates"][0]["source"] == "local_match"
+    assert item2["possible_duplicate_of"] == item_id
+    confirmed2 = client.post(f"/api/items/{item2['id']}/confirm",
+                             json={"candidate_id": item2["candidates"][0]["id"]}).json()
+    assert confirmed2["catalogue_entry_id"] == item["catalogue_entry_id"]
+
+    # Vision candidate for a different image gets enriched from the local catalogue
+    item3 = client.get(f"/api/items/{upload(client, stamp_png(3)).json()['id']}").json()
+    vision_c = [c for c in item3["candidates"] if c["source"] == "vision"][0]
+    assert vision_c["data"].get("matched_from") == "local"
+
+    stats = client.get("/api/stats").json()
+    assert stats["items"] == 3 and stats["confirmed"] == 2
+    assert stats["by_country"]["Great Britain"] == 2
+    assert stats["value_high"] == pytest.approx(0.4)
+
+    albums = client.get("/api/albums").json()
+    assert albums[0]["item_count"] == 1
+
+    assert client.delete(f"/api/items/{item3['id']}").status_code == 204
+    assert client.get(f"/api/items/{item3['id']}").status_code == 404
+
+
+def test_rejects_non_image(client):
+    r = client.post("/api/items", files={"front": ("x.png", b"not an image", "image/png")})
+    assert r.status_code == 422
+
+
+def test_manual_confirm_requires_fields(client):
+    item_id = upload(client, stamp_png(1), identify="false").json()["id"]
+    assert client.post(f"/api/items/{item_id}/confirm", json={}).status_code == 422
+    r = client.post(f"/api/items/{item_id}/confirm",
+                    json={"overrides": {"country": "Canada", "title": "Maple leaf 1c", "value_low": 0.1}})
+    assert r.status_code == 200
+    assert r.json()["value_source"] == "manual"
+
+
+def test_vision_failure_marks_failed(client, monkeypatch):
+    from app.services.vision import VisionError
+
+    class Broken:
+        def identify(self, jpeg, kind, hints=None):
+            raise VisionError("boom")
+
+    monkeypatch.setattr(identify, "get_vision", lambda: Broken())
+    item_id = upload(client, stamp_png(2)).json()["id"]
+    item = client.get(f"/api/items/{item_id}").json()
+    assert item["status"] == "failed" and "boom" in item["error"]
+
+
+def test_clean_questions_drops_template_echo():
+    from app.services.identify import _clean_questions
+    qs = [
+        {"question": "what the collector should check", "options": ["a", "b"], "why": "x"},
+        {"question": "How many phosphor bands?", "options": ["a", "b"], "why": "varieties"},
+        {"question": "Watermark?", "options": ["none", "multiple crowns"], "why": "dates the printing"},
+        "junk",
+    ]
+    out = _clean_questions(qs)
+    assert [q["question"] for q in out] == ["How many phosphor bands?", "Watermark?"]
+    assert out[0]["options"] == []  # single-letter options removed, falls back to free text
+    assert out[1]["options"] == ["none", "multiple crowns"]
+
+
+def test_prompt_renders():
+    from app.services.vision import _prompt
+    p = _prompt("stamp")
+    assert "Machin" in p and "observations" in p and "{" not in p.split("FDC address")[0].split("e.g.")[0][-5:]
+
+
+def test_reidentify_with_corrections(client):
+    item_id = upload(client, stamp_png(4)).json()["id"]
+    r = client.post(f"/api/items/{item_id}/identify?use_hints=true",
+                    json={"denomination": "½d", "year": 1953, "country": "Great Britain"})
+    assert r.status_code == 200, r.text
+    assert FakeVision.last_hints == {"country": "Great Britain", "denomination": "½d", "year": 1953}
+    item = client.get(f"/api/items/{item_id}").json()
+    vision = [c for c in item["candidates"] if c["source"] == "vision"][0]
+    # The fake model says 3p / 1971; the user's confirmed facts must override it
+    assert vision["data"]["denomination"] == "½d" and vision["data"]["year"] == 1953
+    assert item["denomination"] == "½d"  # corrections were saved on the item
+
+    # Plain re-identify sends no hints
+    client.post(f"/api/items/{item_id}/identify")
+    assert FakeVision.last_hints is None
+
+
+def test_prompt_includes_hints():
+    from app.services.vision import _prompt
+    p = _prompt("stamp", {"denomination": "2/6"})
+    assert "CONFIRMED" in p and "- denomination: 2/6" in p
+    assert "CONFIRMED" not in _prompt("stamp")
+
+
+def test_manual_rotate(client):
+    item = upload(client, stamp_png(0), identify="false").json()
+    img = item["images"][0]
+    assert (img["width"], img["height"]) == (300, 360)
+    r = client.post(f"/api/images/{img['id']}/rotate?degrees=90")
+    assert r.status_code == 200, r.text
+    new = r.json()["images"][0]
+    assert (new["width"], new["height"]) == (360, 300)
+    assert new["v"] != img["v"]
+    assert client.get(f"/api/images/{img['id']}").status_code == 200
+    assert client.post(f"/api/images/{img['id']}/rotate?degrees=45").status_code == 422
+
+
+def test_auto_rotate(client, monkeypatch):
+    class Sideways(FakeVision):
+        def identify(self, jpeg, kind, hints=None):
+            return {**super().identify(jpeg, kind, hints), "rotation": 270}
+
+    monkeypatch.setattr(identify, "get_vision", lambda: Sideways())
+    item = client.get(f"/api/items/{upload(client, stamp_png(5)).json()['id']}").json()
+    assert (item["images"][0]["width"], item["images"][0]["height"]) == (360, 300)
+    assert item["candidates"][0]["data"]["auto_rotated"] == 270

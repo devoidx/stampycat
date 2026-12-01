@@ -1,0 +1,293 @@
+import { useCallback, useEffect, useState } from 'react'
+import {
+  Alert, AlertIcon, Badge, Box, Button, Card, CardBody, Divider, Flex, FormControl, FormLabel, Grid,
+  Heading, HStack, Image, Input, NumberInput, NumberInputField, Radio, RadioGroup, Select, Spinner,
+  Stack, Text, Textarea, useToast, Link,
+} from '@chakra-ui/react'
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom'
+import { api, fmtValue, label } from '../api.js'
+import { guideFor } from '../checkGuides.js'
+
+const CANT_TELL = "Can't tell"
+const UNSURE = /^(unknown|unsure|not sure|can'?t tell|cannot (tell|determine)|unable to (tell|determine)|n\/?a)$/i
+
+// Model options, minus any "unknown"-style option it added itself, plus our own "Can't tell" at the end
+const optionsFor = (q) => [...(q.options || []).filter((o) => !UNSURE.test(o.trim())), CANT_TELL]
+
+const EDITABLE = ['country', 'title', 'year', 'denomination', 'condition', 'kind', 'quantity',
+  'cancel_notes', 'notes', 'acquired_from', 'acquired_price', 'value_low', 'value_high', 'album_id']
+
+function HowToCheck({ question }) {
+  const [open, setOpen] = useState(false)
+  const g = guideFor(question)
+  if (!g) return null
+  return (
+    <Box mt={1}>
+      <Button size="xs" variant="link" colorScheme="blue" onClick={() => setOpen(!open)}>
+        {open ? 'Hide' : 'How do I check this?'}
+      </Button>
+      {open && (
+        <Box mt={1} p={2} borderRadius="md" bg="blackAlpha.200" fontSize="xs">
+          <Text fontWeight="bold" mb={1}>{g.title}</Text>
+          <Stack as="ol" pl={4} spacing={1}>
+            {g.steps.map((st, i) => <Text as="li" key={i}>{st}</Text>)}
+          </Stack>
+        </Box>
+      )}
+    </Box>
+  )
+}
+
+function Candidate({ c, currency, onConfirm }) {
+  const [answers, setAnswers] = useState({})
+  const d = c.data
+  const refs = Object.entries(d.catalogue_refs || {})
+  return (
+    <Card variant="outline">
+      <CardBody>
+        <Flex justify="space-between" align="start" gap={3}>
+          <Box>
+            <Text fontWeight="semibold">{d.title}</Text>
+            <Text fontSize="sm" color="gray.500">
+              {[d.country, d.year, d.denomination].filter(Boolean).join(' · ')}
+            </Text>
+            {refs.length > 0 && (
+              <HStack mt={1} wrap="wrap">
+                {refs.map(([k, v]) => <Badge key={k} variant="outline">{k} {v}</Badge>)}
+                {c.source === 'vision' && !d.matched_from &&
+                  <Text fontSize="xs" color="orange.400">model-suggested, verify</Text>}
+              </HStack>
+            )}
+          </Box>
+          <Stack align="end" spacing={1} flexShrink={0}>
+            <Badge colorScheme={c.source === 'local_match' ? 'purple' : 'blue'}>{label(c.source)}</Badge>
+            <Text fontSize="xs">{Math.round(c.confidence * 100)}%</Text>
+            <Text fontSize="sm">{fmtValue(d.value_low, d.value_high, currency)}</Text>
+          </Stack>
+        </Flex>
+        {d.reasoning && <Text fontSize="sm" mt={2}>{d.reasoning}</Text>}
+        {d.auto_rotated && (
+          <Text fontSize="xs" mt={1} color="gray.500">Image was auto-rotated {d.auto_rotated}° to upright.</Text>
+        )}
+        {d.used_hints && (
+          <Text fontSize="xs" mt={1} color="purple.300">
+            Using your corrections: {Object.entries(d.used_hints).map(([k, v]) => `${k} ${v}`).join(', ')}
+          </Text>
+        )}
+        {c.questions.length > 0 && (
+          <Stack mt={3} spacing={3} borderLeftWidth="3px" borderColor="orange.300" pl={3}>
+            <Text fontSize="xs" fontWeight="bold" textTransform="uppercase" color="orange.400">
+              The photo can't settle these
+            </Text>
+            {c.questions.map((q, i) => (
+              <Box key={i}>
+                <Text fontSize="sm" fontWeight="medium">{q.question}</Text>
+                {q.why && <Text fontSize="xs" color="gray.500">{q.why}</Text>}
+                <HowToCheck question={q.question} />
+                {optionsFor(q).length > 1 ? (
+                  <RadioGroup size="sm" mt={1} value={answers[q.question] || ''}
+                    onChange={(v) => setAnswers((a) => ({ ...a, [q.question]: v }))}>
+                    <HStack wrap="wrap">
+                      {optionsFor(q).map((o) => (
+                        <Radio key={o} value={o}>{o === CANT_TELL ? <i>{o}</i> : o}</Radio>
+                      ))}
+                    </HStack>
+                  </RadioGroup>
+                ) : (
+                  <HStack mt={1}>
+                    <Input size="sm" value={answers[q.question] || ''}
+                      onChange={(e) => setAnswers((a) => ({ ...a, [q.question]: e.target.value }))} />
+                    <Button size="sm" variant={answers[q.question] === CANT_TELL ? 'solid' : 'outline'}
+                      onClick={() => setAnswers((a) => ({ ...a, [q.question]: CANT_TELL }))}>
+                      {CANT_TELL}
+                    </Button>
+                  </HStack>
+                )}
+              </Box>
+            ))}
+          </Stack>
+        )}
+        <Button mt={3} size="sm" colorScheme="green" onClick={() => onConfirm(c.id, answers)}>
+          This is it
+        </Button>
+      </CardBody>
+    </Card>
+  )
+}
+
+export default function ItemDetail() {
+  const { id } = useParams()
+  const nav = useNavigate()
+  const toast = useToast()
+  const [item, setItem] = useState(null)
+  const [form, setForm] = useState({})
+  const [meta, setMeta] = useState(null)
+  const [albums, setAlbums] = useState([])
+  const [activeImg, setActiveImg] = useState(0)
+
+  const load = useCallback(async () => {
+    try {
+      const i = await api.item(id)
+      setItem(i)
+      setForm(Object.fromEntries(EDITABLE.map((k) => [k, i[k] ?? ''])))
+    } catch (e) { toast({ status: 'error', title: e.message }) }
+  }, [id, toast])
+
+  useEffect(() => { load(); api.meta().then(setMeta); api.albums().then(setAlbums) }, [load])
+  useEffect(() => {
+    if (!item || !['pending', 'identifying'].includes(item.status)) return
+    const t = setInterval(load, 2500)
+    return () => clearInterval(t)
+  }, [item, load])
+
+  if (!item) return <Spinner />
+
+  const run = async (fn, ok) => {
+    try { const r = await fn(); if (r) setItem(r); if (ok) toast({ status: 'success', title: ok }); load() } catch (e) {
+      toast({ status: 'error', title: e.message })
+    }
+  }
+
+  const cleanForm = () => {
+    const out = {}
+    for (const [k, v] of Object.entries(form)) {
+      if (['year', 'quantity', 'album_id'].includes(k)) out[k] = v === '' ? null : parseInt(v, 10)
+      else if (['acquired_price', 'value_low', 'value_high'].includes(k)) out[k] = v === '' ? null : parseFloat(v)
+      else out[k] = v
+    }
+    if (out.quantity == null) delete out.quantity
+    // Don't flip value_source to "manual" unless the values actually changed
+    if (out.value_low === item.value_low && out.value_high === item.value_high) {
+      delete out.value_low; delete out.value_high
+    }
+    return out
+  }
+
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }))
+  const img = item.images[activeImg]
+
+  return (
+    <Grid templateColumns={{ base: '1fr', lg: '2fr 3fr' }} gap={8}>
+      <Stack>
+        <Box bg="blackAlpha.50" borderRadius="md" p={2} textAlign="center">
+          {img && <Image src={api.imageUrl(img.id, false, img.v)} maxH="520px" mx="auto" objectFit="contain" alt="" />}
+        </Box>
+        {item.images.length > 1 && (
+          <HStack>
+            {item.images.map((im, i) => (
+              <Button key={im.id} size="xs" variant={i === activeImg ? 'solid' : 'outline'}
+                onClick={() => setActiveImg(i)}>{im.side}</Button>
+            ))}
+          </HStack>
+        )}
+        {img && (
+          <HStack>
+            <Button size="sm" variant="outline" title="Rotate anticlockwise"
+              onClick={() => run(() => api.rotate(img.id, 270))}>⟲</Button>
+            <Button size="sm" variant="outline" title="Rotate clockwise"
+              onClick={() => run(() => api.rotate(img.id, 90))}>⟳</Button>
+            <Text fontSize="xs" color="gray.500">Rotating doesn't re-identify; click Re-identify after if needed.</Text>
+          </HStack>
+        )}
+        <HStack>
+          <Button size="sm" onClick={() => run(() => api.identify(item.id))}
+            isDisabled={item.status === 'identifying'}>Re-identify</Button>
+          <Button size="sm" variant="ghost" colorScheme="red"
+            onClick={async () => { if (confirm('Delete this item and its images?')) { await api.remove(item.id); nav('/') } }}>
+            Delete
+          </Button>
+        </HStack>
+      </Stack>
+
+      <Stack spacing={5}>
+        <Flex justify="space-between" align="center">
+          <Heading size="md">{item.title || `Unidentified ${label(item.kind)}`}</Heading>
+          <Badge fontSize="sm">{item.status}</Badge>
+        </Flex>
+
+        {item.possible_duplicate_of && (
+          <Alert status="info" borderRadius="md"><AlertIcon />
+            Looks like the same design as&nbsp;
+            <Link as={RouterLink} to={`/items/${item.possible_duplicate_of}`} textDecor="underline">
+              item #{item.possible_duplicate_of}
+            </Link>. Check for a different variety, or bump quantity there instead.
+          </Alert>
+        )}
+        {item.error && <Alert status="warning" borderRadius="md"><AlertIcon />{item.error}</Alert>}
+
+        {['pending', 'identifying'].includes(item.status) && (
+          <HStack><Spinner size="sm" /><Text>Identifying…</Text></HStack>
+        )}
+
+        {item.status !== 'confirmed' && item.candidates.length > 0 && (
+          <Stack>
+            <Heading size="sm">Candidates</Heading>
+            {item.candidates.find((c) => c.data.observations)?.data.observations && (
+              <Text fontSize="sm" color="gray.500">
+                <b>Model saw:</b> {item.candidates.find((c) => c.data.observations).data.observations}
+              </Text>
+            )}
+            {item.candidates.map((c) => (
+              <Candidate key={c.id} c={c} currency={item.value_currency}
+                onConfirm={(cid, answers) => run(() => api.confirm(item.id, { candidate_id: cid, answers }), 'Confirmed')} />
+            ))}
+          </Stack>
+        )}
+
+        <Divider />
+        <Heading size="sm">{item.status === 'confirmed' ? 'Details' : 'Or enter it yourself'}</Heading>
+        <Grid templateColumns="repeat(2, 1fr)" gap={3}>
+          <FormControl><FormLabel fontSize="sm">Country</FormLabel>
+            <Input size="sm" list="countries" value={form.country} onChange={set('country')} />
+            <datalist id="countries">{meta?.focus_countries.map((c) => <option key={c} value={c} />)}</datalist>
+          </FormControl>
+          <FormControl><FormLabel fontSize="sm">Year</FormLabel>
+            <Input size="sm" type="number" value={form.year} onChange={set('year')} /></FormControl>
+          <FormControl gridColumn="span 2"><FormLabel fontSize="sm">Title</FormLabel>
+            <Input size="sm" value={form.title} onChange={set('title')} /></FormControl>
+          <FormControl><FormLabel fontSize="sm">Denomination</FormLabel>
+            <Input size="sm" value={form.denomination} onChange={set('denomination')} /></FormControl>
+          <FormControl><FormLabel fontSize="sm">Kind</FormLabel>
+            <Select size="sm" value={form.kind} onChange={set('kind')}>
+              {meta?.kinds.map((k) => <option key={k} value={k}>{label(k)}</option>)}</Select></FormControl>
+          <FormControl><FormLabel fontSize="sm">Condition</FormLabel>
+            <Select size="sm" value={form.condition} onChange={set('condition')}>
+              {meta?.conditions.map((k) => <option key={k} value={k}>{label(k)}</option>)}</Select></FormControl>
+          <FormControl><FormLabel fontSize="sm">Quantity</FormLabel>
+            <NumberInput size="sm" min={1} value={form.quantity}
+              onChange={(v) => setForm((f) => ({ ...f, quantity: v }))}><NumberInputField /></NumberInput></FormControl>
+          <FormControl><FormLabel fontSize="sm">Value low ({item.value_currency})</FormLabel>
+            <Input size="sm" type="number" step="0.01" value={form.value_low} onChange={set('value_low')} /></FormControl>
+          <FormControl><FormLabel fontSize="sm">Value high ({item.value_currency})</FormLabel>
+            <Input size="sm" type="number" step="0.01" value={form.value_high} onChange={set('value_high')} /></FormControl>
+          <FormControl><FormLabel fontSize="sm">Album</FormLabel>
+            <Select size="sm" placeholder="Unfiled" value={form.album_id ?? ''} onChange={set('album_id')}>
+              {albums.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</Select></FormControl>
+          <FormControl><FormLabel fontSize="sm">Acquired from</FormLabel>
+            <Input size="sm" value={form.acquired_from} onChange={set('acquired_from')} /></FormControl>
+          <FormControl gridColumn="span 2"><FormLabel fontSize="sm">Postmark / cancel</FormLabel>
+            <Input size="sm" value={form.cancel_notes} onChange={set('cancel_notes')} /></FormControl>
+          <FormControl gridColumn="span 2"><FormLabel fontSize="sm">Notes</FormLabel>
+            <Textarea size="sm" rows={4} value={form.notes} onChange={set('notes')} /></FormControl>
+        </Grid>
+        {item.value_source && <Text fontSize="xs" color="gray.500">Value source: {label(item.value_source)}. Interest figure only.</Text>}
+        <HStack>
+          <Button size="sm" onClick={() => run(() => api.patch(item.id, cleanForm()), 'Saved')}>Save</Button>
+          {item.status !== 'confirmed' && (
+            <Button size="sm" colorScheme="purple" isDisabled={item.status === 'identifying'}
+              title="Saves your edits, then re-runs identification treating country, denomination, year and title as fact"
+              onClick={() => run(() => api.identifyWithCorrections(item.id, cleanForm()), 'Re-identifying with your corrections')}>
+              Re-identify using my corrections
+            </Button>
+          )}
+          {item.status !== 'confirmed' && (
+            <Button size="sm" colorScheme="green"
+              onClick={() => run(() => api.confirm(item.id, { overrides: cleanForm() }), 'Confirmed')}>
+              Save & confirm
+            </Button>
+          )}
+        </HStack>
+      </Stack>
+    </Grid>
+  )
+}

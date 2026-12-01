@@ -1,0 +1,51 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: stampycat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-stampycat}
+      POSTGRES_DB: stampycat
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stampycat"]
+      interval: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://stampycat:${POSTGRES_PASSWORD:-stampycat}@db:5432/stampycat
+      MEDIA_ROOT: /data/media
+    volumes:
+      - ./data/media:/data/media
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "${STAMPYCAT_PORT:-8099}:80"
+    depends_on:
+      - backend
+
+  # Local vision model on the NVIDIA GPU. Needs nvidia-container-toolkit on the host. Start with:
+  #   sudo docker compose --profile ollama up -d
+  #   sudo docker compose exec ollama ollama pull qwen3-vl:8b-instruct
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    restart: unless-stopped
+    volumes:
+      - ./data/ollama:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m   # keep the model in VRAM between uploads in a batch
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]

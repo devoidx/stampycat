@@ -1,0 +1,41 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    database_url: str = "postgresql+psycopg://stampycat:stampycat@db:5432/stampycat"
+    media_root: Path = Path("/data/media")
+
+    # Vision provider: "anthropic", "ollama" or "stub" (stub = no-op, for tests/offline)
+    vision_provider: str = "stub"
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-sonnet-5-5"
+    ollama_url: str = "http://ollama:11434"
+    ollama_model: str = "qwen3-vl:8b-instruct"
+    ollama_num_ctx: int = 4096
+    vision_timeout_s: float = 180.0
+    # Longest edge of the image sent to the model. Bigger = more image tokens; 1024 suits 4-8B local models.
+    vision_max_edge: int = 1024
+
+    # Catalogue providers, comma-separated, tried in order. "local" is always available.
+    catalogue_providers: str = "local"
+    colnect_api_key: str = ""
+
+    # Perceptual-hash Hamming distance at or below which two images are flagged as likely duplicates
+    duplicate_threshold: int = 6
+
+    # Rotate the stored image when the model says the stamp isn't upright
+    auto_rotate: bool = True
+
+    # Countries you collect; used to bias the vision prompt
+    focus_countries: str = "Great Britain,Canada,United States,Australia,New Zealand"
+    value_currency: str = "GBP"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
