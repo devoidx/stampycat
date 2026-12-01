@@ -79,8 +79,16 @@ function Candidate({ c, currency, onConfirm }) {
           <Box>
             <Text fontWeight="semibold">{d.title}</Text>
             <Text fontSize="sm" color="gray.500">
-              {[d.country, d.year, d.denomination].filter(Boolean).join(' · ')}
+              {[d.country, d.year].filter(Boolean).join(' · ')}
             </Text>
+            {d.denomination && (
+              <HStack mt={1} spacing={2}>
+                <Text fontSize="lg" fontWeight="bold">{d.denomination}</Text>
+                {c.source === 'vision' && !(d.used_hints || {}).denomination && (
+                  <Text fontSize="xs" color="orange.400">Check this matches the stamp: the AI often misreads small values</Text>
+                )}
+              </HStack>
+            )}
             {refs.length > 0 && (
               <HStack mt={1} wrap="wrap">
                 {refs.map(([k, v]) => <Badge key={k} variant="outline">{k} {v}</Badge>)}
@@ -90,8 +98,11 @@ function Candidate({ c, currency, onConfirm }) {
             )}
           </Box>
           <Stack align="end" spacing={1} flexShrink={0}>
-            <Badge colorScheme={c.source === 'local_match' ? 'purple' : 'blue'}>{label(c.source)}</Badge>
-            <Text fontSize="xs">{Math.round(c.confidence * 100)}%</Text>
+            <Badge colorScheme={c.source === 'local_match' ? 'purple' : 'orange'}
+              title={c.source === 'local_match' ? 'Same image as a stamp you have already confirmed'
+                : "The AI's suggestion. Its own confidence figures proved unreliable, so they're not shown"}>
+              {c.source === 'local_match' ? 'Matches your stamp' : 'AI suggestion'}
+            </Badge>
             <Text fontSize="sm">{fmtValue(d.value_low, d.value_high, currency)}</Text>
           </Stack>
         </Flex>
