@@ -9,7 +9,7 @@ Runs entirely on your own hardware with a local model (Ollama) if you have a sui
 - **Upload from a phone or computer.** On a phone, "Take photo" opens the camera directly.
 - **Identification as candidates, not verdicts.** The model records what it can see (text, currency, portrait style), proposes up to three candidates with reasoning, and lists the questions a photo can't answer (watermark, perforation gauge, phosphor bands, gum). Each question has a *How do I check this?* guide and a *Can't tell* option.
 - **Corrections feed back in.** If it misreads something (usually a small denomination), fix that field and click *Re-identify using my corrections*. Your values are treated as fact.
-- **A local catalogue that grows.** Every identification you confirm becomes a catalogue entry. Later copies of the same design are matched by perceptual hash before the model is asked.
+- **Recognises stamps you've already identified.** Every new photo is compared, by printed design, against the stamps you've confirmed. A different copy of the same stamp (different postmark, background, lighting or rotation) is offered as **Matches your stamp** above the AI's suggestion. The same design in a different colour is shown as *probably another value in the same series*. This uses classic computer vision (OpenCV) on the CPU, so no extra model download and no GPU memory.
 - **Printable PDF album.** *Export PDF…* on the album page (it follows the album and country filters). Options: A4 or US Letter, portrait or landscape, 2–5 stamps per row, a printed-album look with a box round each stamp, a custom title, cover page on or off, grouping by album or country, and which caption lines to show (catalogue numbers, condition, quantity, notes, rough values). Your last choices are remembered in your browser.
 - **Duplicate detection, rotation suggestions, albums, filters and a rough collection value.**
 - **Every value shows where it came from:** typed by you, suggested by the AI, or copied from a stamp you confirmed earlier, so you know which fields to double-check.
@@ -91,6 +91,8 @@ All settings are in `.env`; see `.env.example`. The main ones:
 | `OLLAMA_NUM_CTX` | `4096` | Context window; images are sent at 1024 px, about 1,000–1,300 tokens |
 | `FOCUS_COUNTRIES` | GB, CA, US, AU, NZ | Biases the prompt |
 | `VALUE_CURRENCY` | `GBP` | Currency for rough values |
+| `DESIGN_MATCHING` | `true` | Compare new photos with your confirmed stamps by printed design |
+| `DESIGN_MATCH_MIN_DETAILS` | `40` | Matching details needed to call two photos the same design; raise it if unrelated stamps match |
 | `AUTO_ROTATE` | `false` | `false`: offer to rotate photos the AI thinks are on their side. `true`: rotate automatically (models sometimes get this wrong) |
 
 ## Development
@@ -144,7 +146,7 @@ DATABASE_URL=postgresql+psycopg://user:pass@host/db alembic revision --autogener
 
 `tests/test_migrations.py` fails if the models and migrations get out of step. Set `PG_TEST_URL` to also run the migration tests against Postgres.
 
-Known technical debt: identification runs as in-process background tasks.
+Known technical debt: identification runs as in-process background tasks. Design matching compares a new photo with one photo of each confirmed design, at about 20 ms each on a typical CPU; beyond a few thousand designs it will want a pre-filter.
 
 ## Contributing
 

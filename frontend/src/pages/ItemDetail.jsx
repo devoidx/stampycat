@@ -68,6 +68,22 @@ function HowToCheck({ question }) {
   )
 }
 
+function SeriesHint({ c }) {
+  // Same printed design as one of your stamps, different colour: tells you the series, not the value
+  return (
+    <Alert status="info" variant="left-accent" borderRadius="md" alignItems="start">
+      <AlertIcon />
+      <Box fontSize="sm">
+        <Text fontWeight="semibold">Same design as one of your stamps</Text>
+        <Text>{c.data.reasoning}</Text>
+        <Link as={RouterLink} to={`/items/${c.data.matched_item_id}`} textDecor="underline">
+          Open {c.data.title || `item #${c.data.matched_item_id}`}
+        </Link>
+      </Box>
+    </Alert>
+  )
+}
+
 function Candidate({ c, currency, onConfirm }) {
   const [answers, setAnswers] = useState({})
   const d = c.data
@@ -175,7 +191,7 @@ export default function ItemDetail() {
       const i = await api.item(id)
       setItem(i)
       const own = Object.fromEntries(EDITABLE.map((k) => [k, i[k] ?? '']))
-      const top = i.status !== 'confirmed' ? i.candidates[0] : null
+      const top = i.status !== 'confirmed' ? i.candidates.find((c) => c.source !== 'design_match') : null
       const start = top ? { ...own, ...prefillFrom(own, top.data) } : own
       setBase(start)
       setBaseCandidate(top ? top.id : null)
@@ -291,7 +307,8 @@ export default function ItemDetail() {
                 <b>Model saw:</b> {item.candidates.find((c) => c.data.observations).data.observations}
               </Text>
             )}
-            {item.candidates.map((c) => (
+            {item.candidates.filter((c) => c.source === 'design_match').map((c) => <SeriesHint key={c.id} c={c} />)}
+            {item.candidates.filter((c) => c.source !== 'design_match').map((c) => (
               <Candidate key={c.id} c={c} currency={item.value_currency}
                 onConfirm={(cid, answers) => run(() => api.confirm(item.id, { candidate_id: cid, answers }), 'Confirmed')} />
             ))}

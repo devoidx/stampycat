@@ -1,8 +1,11 @@
 """Identification pipeline.
 
-1. Local match: compare the front image's pHash against items you've already confirmed. A hit
-   means "you've identified this design before"; it becomes the top candidate and the item is
-   flagged as a possible duplicate.
+1. Local matches against items you've already confirmed:
+   a. perceptual hash: a near-identical photo (the same photo, or one taken moments later);
+   b. design matching (design_match.py): a different copy of the same design, whatever the
+      postmark, background or lighting. Same design and colour → offered as "matches your stamp";
+      same design, different colour → reported as "probably another value in the same series".
+   A same-colour hit becomes the top candidate and flags the item as a possible duplicate.
 2. Vision model: proposes candidates plus disambiguation questions.
 3. Catalogue enrichment: each vision candidate is matched against the local catalogue (and any
    enabled external provider) to attach known catalogue refs.
@@ -16,7 +19,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..db import SessionLocal
 from ..models import MODEL_CONDITIONS, Candidate, Image, Item
-from . import images, provenance
+from . import design_match, images, provenance
 from .catalogue import get_providers
 from .vision import VisionError, get_vision
 
@@ -47,12 +50,74 @@ def _local_matches(db: Session, item: Item, front: Image) -> list[Candidate]:
                   "value_low": other.value_low, "value_high": other.value_high,
                   "catalogue_entry_id": other.catalogue_entry_id,
                   "field_sources": dict(other.field_sources or {}),
+                  "matched_item_id": other.id,
                   "reasoning": f"Image matches item #{other.id} you already confirmed (hash distance {dist})."},
             questions=[],
         ))
         if len(out) >= 3:
             break
     return out
+
+
+def _match_data(other: Item, reasoning: str) -> dict:
+    return {"country": other.country, "title": other.title, "year": other.year,
+            "denomination": other.denomination, "catalogue_refs": other.catalogue_refs,
+            "value_low": other.value_low, "value_high": other.value_high,
+            "catalogue_entry_id": other.catalogue_entry_id,
+            "field_sources": dict(other.field_sources or {}),
+            "matched_item_id": other.id, "reasoning": reasoning}
+
+
+def _design_matches(db: Session, item: Item, front: Image, skip_ids: set[int]) -> tuple[list, list]:
+    """(same design and colour, same design but different colour) candidates, best first."""
+    if not get_settings().design_matching:
+        return [], []
+    mine = design_match.features_for(front.path)
+    if mine is None:
+        return [], []
+    rows = db.execute(
+        select(Image, Item).join(Item, Image.item_id == Item.id)
+        .where(Item.status == "confirmed", Item.id != item.id, Image.side == "front")
+        .order_by(Item.id.desc())
+    ).all()
+    seen_entries: set[int] = set()
+    same, other_colour = [], []
+    for img, other in rows:
+        if other.id in skip_ids:
+            continue
+        # One representative photo per catalogue entry is enough, and keeps this fast
+        if other.catalogue_entry_id is not None:
+            if other.catalogue_entry_id in seen_entries:
+                continue
+            seen_entries.add(other.catalogue_entry_id)
+        theirs = design_match.features_for(img.path)
+        if theirs is None:
+            continue
+        m = design_match.compare(mine, theirs)
+        if not design_match.is_same_design(m):
+            continue
+        (same if m.same_colour else other_colour).append((m, other))
+
+    same.sort(key=lambda t: -t[0].details)
+    other_colour.sort(key=lambda t: -t[0].details)
+    strong = []
+    for m, other in same[:3]:
+        if item.possible_duplicate_of is None:
+            item.possible_duplicate_of = other.id
+        strong.append(Candidate(
+            source="local_match", confidence=round(min(1.0, m.details / 200), 3),
+            data=_match_data(other, f"Same printed design and colour as item #{other.id}, which you "
+                                    f"confirmed ({m.details} matching details)."),
+            questions=[]))
+    related = [Candidate(
+        source="design_match", confidence=round(min(1.0, m.details / 200), 3),
+        data={"country": other.country, "title": other.title, "year": other.year,
+              "matched_item_id": other.id,
+              "reasoning": f"Same printed design as your \u201c{other.title}\u201d (item #{other.id}) but a "
+                           "different colour: probably another value in the same series. Check the "
+                           "denomination and colour."},
+        questions=[]) for m, other in other_colour[:2]]
+    return strong, related
 
 
 def _enrich(db: Session, data: dict) -> dict:
@@ -141,6 +206,9 @@ def run_identification(item_id: int, use_hints: bool = False) -> None:
         db.commit()
 
         candidates = _local_matches(db, item, front)
+        hash_hits = {c.data.get("matched_item_id") for c in candidates} | {item.possible_duplicate_of}
+        design_same, design_related = _design_matches(db, item, front, {i for i in hash_hits if i})
+        candidates += design_same
 
         try:
             result = get_vision().identify(images.work_jpeg(front.path), item.kind, hints or None)
@@ -201,6 +269,7 @@ def run_identification(item_id: int, use_hints: bool = False) -> None:
                     data=_enrich(db, data), questions=_clean_questions(c.get("questions")),
                 ))
 
+        candidates += design_related  # informational, after the AI's suggestions
         for rank, cand in enumerate(candidates):
             cand.rank = rank
             item.candidates.append(cand)

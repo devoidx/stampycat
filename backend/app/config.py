@@ -27,6 +27,10 @@ class Settings(BaseSettings):
 
     # Perceptual-hash Hamming distance at or below which two images are flagged as likely duplicates
     duplicate_threshold: int = 6
+    # Match new photos against confirmed stamps by printed design (CPU, OpenCV); see design_match.py
+    design_matching: bool = True
+    design_match_min_details: int = 0      # 0 = built-in default (40)
+    design_match_same_colour: float = 0.0  # 0 = built-in default (0.6)
 
     # Rotate the stored image automatically when the model says the stamp isn't upright. Off by
     # default: models sometimes get it wrong, so normally it's offered as a suggestion you accept.
