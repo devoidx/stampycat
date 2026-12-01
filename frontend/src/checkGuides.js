@@ -33,6 +33,18 @@ export const GUIDES = [
     ],
   },
   {
+    match: /hinge|mounted|never hinged|\bmnh\b/i,
+    title: 'Mint, hinged or used?',
+    steps: [
+      'Used: there is a postmark or cancellation on the front. "Fine used" means it is light and neat and leaves the design clear.',
+      'Unused: no postmark. Now turn it over (use stamp tongs, not fingers).',
+      'MNH (mint, never hinged): full, smooth, undisturbed gum on the back, with no hinge or hinge mark.',
+      'Mounted mint: a hinge, or the mark where one was (a small disturbed or thinned patch of gum), is visible.',
+      'No gum at all on an unused stamp is usually listed as "unused, no gum"; note that in the notes field.',
+      'CTO (cancelled to order): a neat, often complete corner postmark on a stamp that still has its gum, applied before sale rather than in the post.',
+    ],
+  },
+  {
     match: /\bgum\b|pva|dextrin|gum arabic|adhesive/i,
     title: 'Identifying the gum (mint stamps only)',
     steps: [

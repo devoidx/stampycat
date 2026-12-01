@@ -20,7 +20,10 @@ ITEM_KINDS = (
     "stamp", "block", "miniature_sheet", "booklet", "presentation_pack",
     "fdc", "phq_card", "cover", "other",
 )
-CONDITIONS = ("mnh", "mounted_mint", "used", "fine_used", "cto", "unknown")
+CONDITIONS = ("unknown", "unused", "mnh", "mounted_mint", "used", "fine_used", "cto")
+# What can be judged from a photo of the front. Hinging and gum are on the back, so the model may
+# only say "unused"; the collector refines that to mnh or mounted_mint.
+MODEL_CONDITIONS = ("unknown", "unused", "used", "cto")
 STATUSES = ("pending", "identifying", "candidates", "confirmed", "failed")
 
 
