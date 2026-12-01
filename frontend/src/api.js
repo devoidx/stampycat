@@ -42,6 +42,14 @@ export const api = {
     req(`/api/items/${id}/identify?use_hints=true`, json('POST', corrections)),
   confirm: (id, body) => req(`/api/items/${id}/confirm`, json('POST', body)),
   remove: (id) => req(`/api/items/${id}`, { method: 'DELETE' }),
+  albumPdfUrl: ({ albumId, country, includeValues, includeUnconfirmed }) => {
+    const qs = new URLSearchParams()
+    if (albumId) qs.set('album_id', albumId)
+    if (country) qs.set('country', country)
+    if (includeValues) qs.set('include_values', 'true')
+    if (includeUnconfirmed) qs.set('include_unconfirmed', 'true')
+    return `/api/export/album.pdf?${qs}`
+  },
   imageUrl: (imageId, thumb = false, v = '') =>
     `/api/images/${imageId}?${new URLSearchParams({ ...(thumb ? { thumb: 1 } : {}), ...(v ? { v } : {}) })}`,
   rotate: (imageId, degrees) => req(`/api/images/${imageId}/rotate?degrees=${degrees}`, { method: 'POST' }),

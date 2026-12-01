@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import {
-  Badge, Box, Button, Card, CardBody, Flex, HStack, Image, Input, Select, SimpleGrid, Stat,
+  Badge, Box, Button, Card, CardBody, Checkbox, Flex, HStack, Image, Input, Select, SimpleGrid, Stat,
   StatGroup, StatLabel, StatNumber, Text, useToast, Wrap, WrapItem,
 } from '@chakra-ui/react'
 import { Link as RouterLink } from 'react-router-dom'
@@ -18,6 +18,7 @@ export default function Collection() {
   const [meta, setMeta] = useState(null)
   const [filters, setFilters] = useState({ album_id: '', country: '', status: '', kind: '', q: '' })
   const [newAlbum, setNewAlbum] = useState('')
+  const [pdfValues, setPdfValues] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -86,6 +87,18 @@ export default function Collection() {
         </WrapItem>
         <WrapItem>
           <Input size="sm" placeholder="Search title / notes" value={filters.q} onChange={set('q')} w="56" />
+        </WrapItem>
+        <WrapItem>
+          <HStack borderWidth="1px" borderRadius="md" px={2} py={1}>
+            <Button size="sm" as="a" colorScheme="brand" variant="outline"
+              href={api.albumPdfUrl({ albumId: filters.album_id, country: filters.country, includeValues: pdfValues })}
+              title="Printable album of confirmed items, using the album and country filters">
+              Export PDF
+            </Button>
+            <Checkbox size="sm" isChecked={pdfValues} onChange={(e) => setPdfValues(e.target.checked)}>
+              with values
+            </Checkbox>
+          </HStack>
         </WrapItem>
         <WrapItem>
           <HStack>
