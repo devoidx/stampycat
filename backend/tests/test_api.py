@@ -379,3 +379,9 @@ def test_pdf_options(client):
     assert client.get(base + "&group_by=country").status_code == 200
     assert client.get(base + "&per_row=7").status_code == 422
     assert client.get(base + "&page_size=a3").status_code == 422
+
+
+def test_prompt_denomination_reading_rules():
+    from app.services.vision import _prompt
+    p = _prompt("stamp")
+    assert 'never "1d 1/2"' in p and '"2/6" is 2s 6d' in p
