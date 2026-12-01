@@ -35,6 +35,12 @@ Reference cues (use them, they are reliable):
 - Great Britain stamps carry NO country name, only the monarch's head.
 - GB currency: values in "d" (pence) or "s" (shillings) are pre-decimal, so issued before
   15 Feb 1971. Values in "p" are decimal, 1971 or later. "1st"/"2nd" with no value are 1989 or later.
+- Reading pre-decimal values (GB and Commonwealth):
+  * Numbers printed one ABOVE the other are a fraction: a small 1 over a 2 is ½, so it reads
+    "½d", never "1d 1/2" or "1d". Likewise 1½d, 2½d, 4½d: a whole number, then a stacked ½.
+  * A slash between two numbers is shillings/pence, not a fraction: "2/6" is 2s 6d (two shillings
+    and sixpence), "1/3" is 1s 3d. Write the denomination exactly as printed, e.g. "2/6".
+  * The same value is often printed in two corners; read both and make sure they agree.
 - GB Queen Elizabeth II definitives:
   * Wilding series (1952-1967): photographic portrait of the young Queen inside an ornate printed
     frame with floral emblems (rose, thistle, shamrock, daffodil). Values in d or s.
