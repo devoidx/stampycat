@@ -11,6 +11,7 @@ Runs entirely on your own hardware with a local model (Ollama) if you have a sui
 - **Corrections feed back in.** If it misreads something (usually a small denomination), fix that field and click *Re-identify using my corrections*. Your values are treated as fact.
 - **A local catalogue that grows.** Every identification you confirm becomes a catalogue entry. Later copies of the same design are matched by perceptual hash before the model is asked.
 - **Duplicate detection, auto-rotation, albums, filters and a rough collection value.**
+- **Every value shows where it came from:** typed by you, suggested by the AI, or copied from a stamp you confirmed earlier, so you know which fields to double-check.
 
 ## What it doesn't do (yet)
 
@@ -118,6 +119,17 @@ frontend/src/
 ```
 
 Stack: FastAPI, SQLAlchemy, PostgreSQL 16, React 18, Chakra UI, Ollama.
+
+### Removing data from one source
+
+Each item records where each field came from. To remove everything that came from one source (for example, if an external catalogue licence ends):
+
+```bash
+docker compose exec backend python -m app.purge colnect          # dry run
+docker compose exec backend python -m app.purge colnect --yes    # delete
+```
+
+Only fields from that source are cleared; your own entries are left alone.
 
 ### Database migrations
 

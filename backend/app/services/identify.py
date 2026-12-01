@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..db import SessionLocal
 from ..models import Candidate, Image, Item
-from . import images
+from . import images, provenance
 from .catalogue import get_providers
 from .vision import VisionError, get_vision
 
@@ -46,6 +46,7 @@ def _local_matches(db: Session, item: Item, front: Image) -> list[Candidate]:
                   "denomination": other.denomination, "catalogue_refs": other.catalogue_refs,
                   "value_low": other.value_low, "value_high": other.value_high,
                   "catalogue_entry_id": other.catalogue_entry_id,
+                  "field_sources": dict(other.field_sources or {}),
                   "reasoning": f"Image matches item #{other.id} you already confirmed (hash distance {dist})."},
             questions=[],
         ))
@@ -155,8 +156,10 @@ def run_identification(item_id: int, use_hints: bool = False) -> None:
         if result:
             if item.condition == "unknown" and result.get("condition_guess"):
                 item.condition = result["condition_guess"]
+                provenance.mark(item, ["condition"], provenance.MODEL)
             if result.get("cancel_description") and not item.cancel_notes:
                 item.cancel_notes = result["cancel_description"]
+                provenance.mark(item, ["cancel_notes"], provenance.MODEL)
             if result.get("pack_or_card_number"):
                 item.notes = (item.notes + f"\nPack/card no: {result['pack_or_card_number']}").strip()
             for c in (result.get("candidates") or [])[:5]:

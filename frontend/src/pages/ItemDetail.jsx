@@ -17,6 +17,19 @@ const optionsFor = (q) => [...(q.options || []).filter((o) => !UNSURE.test(o.tri
 const EDITABLE = ['country', 'title', 'year', 'denomination', 'condition', 'kind', 'quantity',
   'cancel_notes', 'notes', 'acquired_from', 'acquired_price', 'value_low', 'value_high', 'album_id']
 
+const SOURCE_TAGS = {
+  user: { label: 'you', scheme: 'green', tip: 'Entered or corrected by you' },
+  model: { label: 'AI', scheme: 'orange', tip: 'Suggested by the vision model; check it' },
+  previous: { label: 'match', scheme: 'purple', tip: 'Copied from a stamp you confirmed earlier' },
+  colnect: { label: 'Colnect', scheme: 'blue', tip: 'Catalog information courtesy of Colnect, an online collectors community.' },
+}
+
+function SourceTag({ sources, field }) {
+  const t = SOURCE_TAGS[(sources || {})[field]]
+  if (!t) return null
+  return <Badge ml={2} fontSize="0.6em" colorScheme={t.scheme} variant="subtle" title={t.tip}>{t.label}</Badge>
+}
+
 function HowToCheck({ question }) {
   const [open, setOpen] = useState(false)
   const g = guideFor(question)
@@ -237,26 +250,26 @@ export default function ItemDetail() {
         <Divider />
         <Heading size="sm">{item.status === 'confirmed' ? 'Details' : 'Or enter it yourself'}</Heading>
         <Grid templateColumns="repeat(2, 1fr)" gap={3}>
-          <FormControl><FormLabel fontSize="sm">Country</FormLabel>
+          <FormControl><FormLabel fontSize="sm">Country<SourceTag sources={item.field_sources} field="country" /></FormLabel>
             <Input size="sm" list="countries" value={form.country} onChange={set('country')} />
             <datalist id="countries">{meta?.focus_countries.map((c) => <option key={c} value={c} />)}</datalist>
           </FormControl>
-          <FormControl><FormLabel fontSize="sm">Year</FormLabel>
+          <FormControl><FormLabel fontSize="sm">Year<SourceTag sources={item.field_sources} field="year" /></FormLabel>
             <Input size="sm" type="number" value={form.year} onChange={set('year')} /></FormControl>
-          <FormControl gridColumn="span 2"><FormLabel fontSize="sm">Title</FormLabel>
+          <FormControl gridColumn="span 2"><FormLabel fontSize="sm">Title<SourceTag sources={item.field_sources} field="title" /></FormLabel>
             <Input size="sm" value={form.title} onChange={set('title')} /></FormControl>
-          <FormControl><FormLabel fontSize="sm">Denomination</FormLabel>
+          <FormControl><FormLabel fontSize="sm">Denomination<SourceTag sources={item.field_sources} field="denomination" /></FormLabel>
             <Input size="sm" value={form.denomination} onChange={set('denomination')} /></FormControl>
           <FormControl><FormLabel fontSize="sm">Kind</FormLabel>
             <Select size="sm" value={form.kind} onChange={set('kind')}>
               {meta?.kinds.map((k) => <option key={k} value={k}>{label(k)}</option>)}</Select></FormControl>
-          <FormControl><FormLabel fontSize="sm">Condition</FormLabel>
+          <FormControl><FormLabel fontSize="sm">Condition<SourceTag sources={item.field_sources} field="condition" /></FormLabel>
             <Select size="sm" value={form.condition} onChange={set('condition')}>
               {meta?.conditions.map((k) => <option key={k} value={k}>{label(k)}</option>)}</Select></FormControl>
           <FormControl><FormLabel fontSize="sm">Quantity</FormLabel>
             <NumberInput size="sm" min={1} value={form.quantity}
               onChange={(v) => setForm((f) => ({ ...f, quantity: v }))}><NumberInputField /></NumberInput></FormControl>
-          <FormControl><FormLabel fontSize="sm">Value low ({item.value_currency})</FormLabel>
+          <FormControl><FormLabel fontSize="sm">Value low ({item.value_currency})<SourceTag sources={item.field_sources} field="value" /></FormLabel>
             <Input size="sm" type="number" step="0.01" value={form.value_low} onChange={set('value_low')} /></FormControl>
           <FormControl><FormLabel fontSize="sm">Value high ({item.value_currency})</FormLabel>
             <Input size="sm" type="number" step="0.01" value={form.value_high} onChange={set('value_high')} /></FormControl>
@@ -265,11 +278,16 @@ export default function ItemDetail() {
               {albums.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</Select></FormControl>
           <FormControl><FormLabel fontSize="sm">Acquired from</FormLabel>
             <Input size="sm" value={form.acquired_from} onChange={set('acquired_from')} /></FormControl>
-          <FormControl gridColumn="span 2"><FormLabel fontSize="sm">Postmark / cancel</FormLabel>
+          <FormControl gridColumn="span 2"><FormLabel fontSize="sm">Postmark / cancel<SourceTag sources={item.field_sources} field="cancel_notes" /></FormLabel>
             <Input size="sm" value={form.cancel_notes} onChange={set('cancel_notes')} /></FormControl>
           <FormControl gridColumn="span 2"><FormLabel fontSize="sm">Notes</FormLabel>
             <Textarea size="sm" rows={4} value={form.notes} onChange={set('notes')} /></FormControl>
         </Grid>
+        {Object.keys(item.field_sources || {}).length > 0 && (
+          <Text fontSize="xs" color="gray.500">
+            Tags show where each value came from: <b>you</b>, <b>AI</b> (check it), or <b>match</b> (an earlier confirmation).
+          </Text>
+        )}
         {item.value_source && <Text fontSize="xs" color="gray.500">Value source: {label(item.value_source)}. Interest figure only.</Text>}
         <HStack>
           <Button size="sm" onClick={() => run(() => api.patch(item.id, cleanForm()), 'Saved')}>Save</Button>

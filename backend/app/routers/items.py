@@ -7,7 +7,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import CONDITIONS, ITEM_KINDS, Album, CatalogueEntry, Candidate, Image, Item
 from ..schemas import ConfirmIn, ItemOut, ItemPatch, ItemSummary, Stats
-from ..services import images
+from ..services import images, provenance
 from ..services.identify import run_identification
 
 router = APIRouter(prefix="/api", tags=["items"])
@@ -48,9 +48,14 @@ def _apply_patch(item: Item, patch: ItemPatch) -> None:
         raise HTTPException(422, f"kind must be one of {ITEM_KINDS}")
     if "condition" in data and data["condition"] not in CONDITIONS:
         raise HTTPException(422, f"condition must be one of {CONDITIONS}")
+    changed = set()
     for k, v in data.items():
+        if getattr(item, k) != v:
+            changed.add(k)
         setattr(item, k, v)
-    if "value_low" in data or "value_high" in data:
+    # Only values that actually changed count as the user's (the UI sends the whole form)
+    provenance.mark(item, {provenance.field_for_attr(k) for k in changed} - {None}, provenance.USER)
+    if changed & {"value_low", "value_high"}:
         item.value_source = "manual"
 
 
@@ -171,6 +176,17 @@ def confirm(item_id: int, body: ConfirmIn, db: Session = Depends(get_db)):
         item.value_low, item.value_high = d.get("value_low"), d.get("value_high")
         item.value_source = "vision_estimate" if cand.source == "vision" else "previous_confirmation"
         entry_id = d.get("catalogue_entry_id")
+
+        copied = ("country", "title", "year", "denomination", "catalogue_refs", "value")
+        if cand.source == "local_match":
+            # Keep the original item's sources (e.g. Colnect data stays Colnect data when copied)
+            original = d.get("field_sources") or {}
+            item.field_sources = {**(item.field_sources or {}),
+                                  **{f: original.get(f, provenance.PREVIOUS) for f in copied}}
+        else:
+            provenance.mark(item, copied, provenance.MODEL)
+        # Facts the user supplied as corrections were enforced on the candidate: they're the user's
+        provenance.mark(item, (d.get("used_hints") or {}).keys(), provenance.USER)
 
     if body.overrides:
         _apply_patch(item, body.overrides)
