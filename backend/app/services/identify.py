@@ -21,7 +21,7 @@ from ..db import SessionLocal
 from ..models import MODEL_CONDITIONS, Candidate, Image, Item
 from . import design_match, images, provenance
 from .catalogue import get_providers
-from .vision import VisionError, get_vision
+from .vision import VisionError, get_vision, normalise_value
 
 log = logging.getLogger(__name__)
 
@@ -168,6 +168,28 @@ def _photo_condition(guess) -> str:
     return "unknown"
 
 
+def _value_check(front: Image, candidates: list, hints: dict) -> None:
+    """Read the value again from a rotated copy. Disagreement is a real sign the AI can't read it."""
+    vision_cands = [c for c in candidates if c.source == "vision"]
+    if not get_settings().value_check or not vision_cands or "denomination" in hints:
+        return
+    first = vision_cands[0].data.get("denomination") or ""
+    if not first:
+        return
+    try:
+        second = str(get_vision().read_value(images.work_jpeg(front.path, rotate_cw=90)).get("denomination") or "")
+    except VisionError as exc:
+        log.info("value check skipped: %s", exc)
+        return
+    if not second.strip():
+        check = {"readings": [first], "agree": None}  # second pass couldn't read it at all
+    else:
+        agree = normalise_value(first) == normalise_value(second)
+        check = {"readings": [first] if agree else [first, second], "agree": agree}
+    for c in vision_cands:
+        c.data = {**c.data, "value_check": check}
+
+
 def _coerce_year(v):
     try:
         return int(v) if v not in (None, "") else None
@@ -269,6 +291,7 @@ def run_identification(item_id: int, use_hints: bool = False) -> None:
                     data=_enrich(db, data), questions=_clean_questions(c.get("questions")),
                 ))
 
+        _value_check(front, candidates, hints)
         candidates += design_related  # informational, after the AI's suggestions
         for rank, cand in enumerate(candidates):
             cand.rank = rank

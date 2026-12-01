@@ -84,7 +84,7 @@ function SeriesHint({ c }) {
   )
 }
 
-function Candidate({ c, currency, onConfirm }) {
+function Candidate({ c, currency, onConfirm, onUseValue }) {
   const [answers, setAnswers] = useState({})
   const d = c.data
   const refs = Object.entries(d.catalogue_refs || {})
@@ -100,8 +100,12 @@ function Candidate({ c, currency, onConfirm }) {
             {d.denomination && (
               <HStack mt={1} spacing={2}>
                 <Text fontSize="lg" fontWeight="bold">{d.denomination}</Text>
-                {c.source === 'vision' && !(d.used_hints || {}).denomination && (
-                  <Text fontSize="xs" color="orange.400">Check this matches the stamp: the AI often misreads small values</Text>
+                {c.source === 'vision' && !(d.used_hints || {}).denomination && d.value_check?.agree !== false && (
+                  <Text fontSize="xs" color={d.value_check?.agree ? 'gray.500' : 'orange.400'}>
+                    {d.value_check?.agree
+                      ? 'Read the same way twice; still worth a glance at the stamp'
+                      : 'Check this matches the stamp: the AI often misreads small values'}
+                  </Text>
                 )}
               </HStack>
             )}
@@ -122,6 +126,20 @@ function Candidate({ c, currency, onConfirm }) {
             <Text fontSize="sm">{fmtValue(d.value_low, d.value_high, currency)}</Text>
           </Stack>
         </Flex>
+        {c.source === 'vision' && d.value_check?.agree === false && (
+          <Alert status="warning" borderRadius="md" mt={2} alignItems="start">
+            <AlertIcon />
+            <Box fontSize="sm">
+              <Text fontWeight="semibold">The AI read this value two different ways</Text>
+              <Text>It can't read it reliably. Look at the stamp and pick the right one, or type it in below.</Text>
+              <HStack mt={2} wrap="wrap">
+                {d.value_check.readings.map((v) => (
+                  <Button key={v} size="xs" variant="outline" onClick={() => onUseValue(v)}>Use {v}</Button>
+                ))}
+              </HStack>
+            </Box>
+          </Alert>
+        )}
         {d.reasoning && <Text fontSize="sm" mt={2}>{d.reasoning}</Text>}
         {d.auto_rotated && (
           <Text fontSize="xs" mt={1} color="gray.500">Image was auto-rotated {d.auto_rotated}° to upright.</Text>
@@ -227,6 +245,13 @@ export default function ItemDetail() {
   }
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }))
+
+  // An upright photo identifies better, so re-identify after rotating the front of an unconfirmed item
+  const rotateImage = (image, degrees) => run(async () => {
+    const updated = await api.rotate(image.id, degrees)
+    if (item.status !== 'confirmed' && image.side === 'front') return api.identify(item.id)
+    return updated
+  }, item.status !== 'confirmed' && image.side === 'front' ? 'Rotated; identifying again' : 'Rotated')
   const img = item.images[activeImg]
 
   return (
@@ -246,10 +271,10 @@ export default function ItemDetail() {
         {img && (
           <HStack>
             <Button size="sm" variant="outline" title="Rotate anticlockwise"
-              onClick={() => run(() => api.rotate(img.id, 270))}>⟲</Button>
+              onClick={() => rotateImage(img, 270)}>⟲</Button>
             <Button size="sm" variant="outline" title="Rotate clockwise"
-              onClick={() => run(() => api.rotate(img.id, 90))}>⟳</Button>
-            <Text fontSize="xs" color="gray.500">Rotating doesn't re-identify; click Re-identify after if needed.</Text>
+              onClick={() => rotateImage(img, 90)}>⟳</Button>
+            <Text fontSize="xs" color="gray.500">Rotating an unconfirmed stamp identifies it again.</Text>
           </HStack>
         )}
         <HStack>
@@ -288,7 +313,7 @@ export default function ItemDetail() {
               <AlertIcon />
               <Text flex="1">The AI thinks this photo is {how}. Rotate it {deg === 270 ? '90° anticlockwise' : deg === 90 ? '90° clockwise' : '180°'}?</Text>
               <HStack>
-                <Button size="sm" colorScheme="blue" onClick={() => run(() => api.rotate(front.id, deg), 'Rotated')}>Rotate</Button>
+                <Button size="sm" colorScheme="blue" onClick={() => rotateImage(front, deg)}>Rotate</Button>
                 <Button size="sm" variant="ghost" onClick={() => run(() => api.dismissRotation(item.id))}>It's fine</Button>
               </HStack>
             </Alert>
@@ -310,7 +335,11 @@ export default function ItemDetail() {
             {item.candidates.filter((c) => c.source === 'design_match').map((c) => <SeriesHint key={c.id} c={c} />)}
             {item.candidates.filter((c) => c.source !== 'design_match').map((c) => (
               <Candidate key={c.id} c={c} currency={item.value_currency}
-                onConfirm={(cid, answers) => run(() => api.confirm(item.id, { candidate_id: cid, answers }), 'Confirmed')} />
+                onConfirm={(cid, answers) => run(() => api.confirm(item.id, { candidate_id: cid, answers }), 'Confirmed')}
+                onUseValue={(v) => {
+                  setForm((f) => ({ ...f, denomination: v }))
+                  toast({ status: 'info', title: `Denomination set to ${v}`, description: 'Check the rest below, then Save & confirm.' })
+                }} />
             ))}
           </Stack>
         )}
