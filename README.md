@@ -10,6 +10,7 @@ Runs entirely on your own hardware with a local model (Ollama) if you have a sui
 - **Identification as candidates, not verdicts.** The model records what it can see (text, currency, portrait style), proposes up to three candidates with reasoning, and lists the questions a photo can't answer (watermark, perforation gauge, phosphor bands, gum). Each question has a *How do I check this?* guide and a *Can't tell* option.
 - **Corrections feed back in.** If it misreads something (usually a small denomination), fix that field and click *Re-identify using my corrections*. Your values are treated as fact.
 - **A local catalogue that grows.** Every identification you confirm becomes a catalogue entry. Later copies of the same design are matched by perceptual hash before the model is asked.
+- **Printable PDF album.** A4 pages grouped by album and country, with each stamp's photo and caption (title, year, denomination, catalogue numbers, condition). Values only if you ask for them. Use the *Export PDF* button, which follows the album and country filters.
 - **Duplicate detection, auto-rotation, albums, filters and a rough collection value.**
 - **Every value shows where it came from:** typed by you, suggested by the AI, or copied from a stamp you confirmed earlier, so you know which fields to double-check.
 
@@ -23,7 +24,6 @@ Be realistic about what a vision model can and can't do:
 - **Accuracy depends on the model and the photo.** In testing, an 8B local model reliably got the country and design right, usually got the year right, and misread small denominations on low-resolution images. Your own phone photos are much better input than small web images.
 - **No user accounts.** It's designed for a home network or a VPN such as Tailscale. Don't expose it to the internet.
 - **Collection gaps / set lists:** planned.
-- **PDF album export:** planned.
 
 ## Requirements
 
@@ -96,7 +96,7 @@ All settings are in `.env`; see `.env.example`. The main ones:
 ## Development
 
 ```bash
-cd backend && pip install -r requirements.txt pytest
+cd backend && pip install -r requirements.txt -r requirements-dev.txt
 python -m pytest -q
 DATABASE_URL=sqlite:///./dev.db MEDIA_ROOT=./media VISION_PROVIDER=stub uvicorn app.main:app --port 8000
 cd ../frontend && npm install && npm run dev     # proxies /api to :8000

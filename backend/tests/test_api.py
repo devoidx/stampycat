@@ -297,3 +297,57 @@ def test_user_can_still_set_mnh(client):
     item_id = upload(client, stamp_png(11), identify="false").json()["id"]
     r = client.patch(f"/api/items/{item_id}", json={"condition": "mnh"})
     assert r.status_code == 200 and r.json()["field_sources"]["condition"] == "user"
+
+
+def _pdf_text(content: bytes) -> str:
+    from pypdf import PdfReader
+    return "\n".join(page.extract_text() for page in PdfReader(io.BytesIO(content)).pages)
+
+
+def _confirmed(client, seed, **fields):
+    item_id = upload(client, stamp_png(seed), identify="false").json()["id"]
+    r = client.post(f"/api/items/{item_id}/confirm", json={"overrides": fields})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_pdf_album(client):
+    album = client.post("/api/albums", json={"name": "Commonwealth"}).json()
+    _confirmed(client, 12, country="Canada", title="Diamond Jubilee $2", year=1897, denomination="$2",
+               condition="used", value_low=150, value_high=250, album_id=album["id"])
+    _confirmed(client, 13, country="Great Britain", title="Wilding ½d orange-red", year=1953,
+               denomination="½d", condition="mnh", catalogue_refs={"SG": "515"})
+    upload(client, stamp_png(14), identify="false")  # unconfirmed: left out by default
+
+    r = client.get("/api/export/album.pdf")
+    assert r.status_code == 200 and r.content[:4] == b"%PDF"
+    assert "attachment" in r.headers["content-disposition"]
+    text = _pdf_text(r.content)
+    assert "Diamond Jubilee $2" in text and "Wilding ½d orange-red" in text
+    assert "SG 515" in text and "MNH" in text and "1897" in text
+    assert "Unidentified" not in text
+    assert "£" not in text  # no values unless asked
+    assert "Colnect" not in text  # no Colnect data, so no attribution
+    assert text.index("Commonwealth") < text.index("Unfiled")  # named albums before Unfiled
+
+    text = _pdf_text(client.get("/api/export/album.pdf?include_values=true&include_unconfirmed=true").content)
+    assert "~£150.00–£250.00" in text and "Unidentified stamp" in text and "Rough value" in text
+
+    text = _pdf_text(client.get(f"/api/export/album.pdf?album_id={album['id']}").content)
+    assert "Diamond Jubilee" in text and "Wilding" not in text
+
+    assert client.get("/api/export/album.pdf?album_id=99999").status_code == 404
+
+
+def test_pdf_empty_and_colnect_attribution(client):
+    assert "No items match" in _pdf_text(client.get("/api/export/album.pdf?country=Atlantis").content)
+
+    from app.db import SessionLocal
+    from app.models import Item
+    from app.services import provenance
+    item = _confirmed(client, 15, country="New Zealand", title="Kiwi 1c", year=1967, denomination="1c")
+    with SessionLocal() as db:
+        provenance.mark(db.get(Item, item["id"]), ["catalogue_refs"], provenance.COLNECT)
+        db.commit()
+    text = _pdf_text(client.get("/api/export/album.pdf?country=New Zealand").content)
+    assert "Catalog information courtesy of Colnect, an online collectors community." in text
