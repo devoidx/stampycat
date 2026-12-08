@@ -7,7 +7,7 @@ from sqlalchemy import update
 from .db import SessionLocal, engine
 from .migrate import run_migrations
 from .models import Item
-from .routers import albums, export, items
+from .routers import albums, colnect, export, items
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -27,6 +27,7 @@ app = FastAPI(title="StampyCat", lifespan=lifespan)
 app.include_router(items.router)
 app.include_router(albums.router)
 app.include_router(export.router)
+app.include_router(colnect.router)
 
 
 @app.get("/api/health")

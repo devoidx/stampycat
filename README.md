@@ -24,7 +24,20 @@ Be realistic about what a vision model can and can't do:
 - **Values are rough interest figures only.** They aren't suitable for insurance or selling.
 - **Accuracy depends on the model and the photo.** In testing, an 8B local model reliably got the country and design right, usually got the year right, and misread small denominations on low-resolution images. Your own phone photos are much better input than small web images.
 - **No user accounts.** It's designed for a home network or a VPN such as Tailscale. Don't expose it to the internet.
-- **Collection gaps / set lists:** planned.
+- **Collection gaps / set lists:** planned (will use Colnect series lists when Colnect is configured).
+
+## Colnect catalogue (optional)
+
+With a Colnect API key, an unconfirmed stamp gets a **Look up in Colnect** button. It searches Colnect for the country, year and value in the form and lists the matching records. If several varieties exist, it also shows **what tells them apart**: watermark, perforation, gum, paper, printing, colour. That gives you real catalogue questions instead of the AI's guesses. **Use this record** copies the catalogue numbers (SG, Scott, Michel…), title, year and value onto the stamp, tagged **Colnect**.
+
+- **Setting it up:** set `COLNECT_APP_ID` and `COLNECT_API_KEY` in `.env`. Leave them blank and the app works exactly as without Colnect. A wrong or expired key just makes lookups report an error.
+- **Your own key:** each installation needs its own. Colnect issues keys per application and they must be kept confidential (Colnect Terms of Service, section 10). [Apply here](https://colnect.com/en/capi/apply_for_key).
+- **What follows the licence:** lookups happen only when you click; there's no background syncing, market prices or image search. Colnect's attribution is shown wherever its data appears.
+- **If your key or membership lapses:** Colnect's terms say content derived from Colnect must be deleted. Every Colnect-derived field is tracked, so one command removes it all and leaves your own entries:
+  ```bash
+  docker compose exec backend python -m app.purge colnect          # dry run
+  docker compose exec backend python -m app.purge colnect --yes
+  ```
 
 ## Requirements
 
@@ -95,6 +108,7 @@ All settings are in `.env`; see `.env.example`. The main ones:
 | `VALUE_CHECK` | `true` | Read the value four times (upright plus three rotations) and warn when the readings differ; adds three short model calls, about 1.5 s per stamp |
 | `DESIGN_MATCHING` | `true` | Compare new photos with your confirmed stamps by printed design |
 | `DESIGN_MATCH_MIN_DETAILS` | `40` | Matching details needed to call two photos the same design; raise it if unrelated stamps match |
+| `COLNECT_APP_ID`, `COLNECT_API_KEY` | (blank) | Optional Colnect catalogue key; see above |
 | `AUTO_ROTATE` | `false` | `false`: offer to rotate photos the AI thinks are on their side. `true`: rotate automatically (models sometimes get this wrong) |
 
 ## Development

@@ -131,6 +131,8 @@ def _enrich(db: Session, data: dict) -> dict:
             best = hits[0]
             refs = {**(data.get("catalogue_refs") or {}), **(best.get("catalogue_refs") or {})}
             data = {**data, "catalogue_refs": refs, "matched_from": provider.name}
+            if best.get("source") == provenance.COLNECT:  # keep Colnect data tracked as Colnect's
+                data["field_sources"] = {"catalogue_refs": provenance.COLNECT}
             if "catalogue_entry_id" in best:
                 data["catalogue_entry_id"] = best["catalogue_entry_id"]
             break

@@ -1,0 +1,290 @@
+"""Optional Colnect catalogue (CAPI) client.
+
+Used only when COLNECT_APP_ID and COLNECT_API_KEY are set, and only on the collector's request
+(a "Look up in Colnect" click), as described in the CAPI access request. If the key is missing,
+wrong or expired, every call raises ColnectUnavailable and the app carries on without it.
+
+Licence terms this module keeps to (Colnect Terms of Service, section 10):
+- B: only the goals in the access request: catalogue enrichment and series lists. No market
+  prices, no image search.
+- D: the key stays in .env; it's never logged or returned by the API.
+- E: Colnect owns content derived from it. Anything copied onto an item is marked as source
+  "colnect" (services/provenance.py) so `python -m app.purge colnect` can remove it all.
+- G: the attribution is shown in the UI and the PDF wherever Colnect data appears.
+- Filter IDs (countries, series, years) are Colnect-internal and shouldn't be cached for more
+  than 24 hours, so the cache here is in memory with a shorter lifetime.
+
+Protocol (from a working session against the live API): base
+https://api.colnect.net/{lang}/api/{appId}, HTTP/2 only, requests signed with
+Capi-Timestamp and Capi-Hash = HMAC-SHA256(key, path + ">|<" + timestamp).
+"""
+
+import hashlib
+import hmac
+import logging
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+
+import httpx
+
+from ..config import get_settings
+
+log = logging.getLogger(__name__)
+
+BASE = "https://api.colnect.net"
+USER_AGENT = "StampyCat/0.2 (+https://github.com/devoidx/stampycat)"
+CACHE_TTL_S = 6 * 3600  # well inside Colnect's 24-hour limit for filter IDs
+MAX_ITEMS_PER_CALL = 50
+ATTRIBUTION = "Catalog information courtesy of Colnect, an online collectors community."
+ATTRIBUTION_URL = "https://colnect.com/en/stamps"
+
+# Our country names → how Colnect names them, where they differ
+COUNTRY_ALIASES = {
+    "great britain": "United Kingdom of Great Britain & Northern Ireland",
+    "united kingdom": "United Kingdom of Great Britain & Northern Ireland",
+    "uk": "United Kingdom of Great Britain & Northern Ireland",
+    "gb": "United Kingdom of Great Britain & Northern Ireland",
+    "england": "United Kingdom of Great Britain & Northern Ireland",
+    "usa": "United States of America",
+    "united states": "United States of America",
+    "us": "United States of America",
+}
+
+# Catalogue prefixes in Colnect's "Catalog Codes" → the names used on our items
+CATALOGUE_NAMES = {"sg": "SG", "sn": "Scott", "mi": "Michel", "yt": "Yvert", "un": "Unificato", "afa": "AFA"}
+
+
+class ColnectUnavailable(RuntimeError):
+    """Not configured, key rejected, network trouble or unexpected response."""
+
+
+@dataclass
+class Variant:
+    """One Colnect stamp record, with the fields StampyCat uses."""
+    colnect_id: int
+    name: str
+    country: str
+    series: str
+    catalogue_refs: dict[str, str]
+    issued: str            # YYYY-MM-DD, possibly partial
+    year: int | None
+    face_value: str        # e.g. "½", "2"
+    currency: str          # e.g. "d", "c"
+    denomination: str      # face value + currency, e.g. "½d"
+    colours: list[str]
+    emission: str          # Definitive, Commemorative...
+    perforation: str
+    printing: str
+    gum: str
+    paper: str
+    watermark: str
+    variant: str
+    description: str
+    extra: dict = field(default_factory=dict)
+
+    def as_dict(self) -> dict:
+        return {k: getattr(self, k) for k in self.__dataclass_fields__ if k != "extra"}
+
+
+def enabled() -> bool:
+    s = get_settings()
+    return bool(s.colnect_app_id.strip() and s.colnect_api_key.strip())
+
+
+def parse_catalogue_codes(raw: str) -> dict[str, str]:
+    """'Mi:XX 10X, Sn:XX 20, Sg:XX 30' → {'Michel': 'XX 10X', 'Scott': '20', 'SG': '30'}.
+    A leading country prefix that repeats for every catalogue (e.g. 'GB ') is dropped for SG/Scott,
+    where collectors don't write it."""
+    refs = {}
+    for part in (raw or "").split(","):
+        if ":" not in part:
+            continue
+        prefix, code = part.split(":", 1)
+        name = CATALOGUE_NAMES.get(prefix.strip().lower(), prefix.strip())
+        code = code.strip()
+        if name in ("SG", "Scott"):
+            code = re.sub(r"^[A-Z]{2,3}\s+", "", code)
+        if code:
+            refs[name] = code
+    return refs
+
+
+def _currency_code(raw: str) -> str:
+    """'d - British penny (old)' → 'd'; 'c - Canadian cent' → 'c'."""
+    return (raw or "").split(" - ", 1)[0].strip()
+
+
+class _Cache:
+    def __init__(self):
+        self._data: dict[str, tuple[float, object]] = {}
+        self._lock = threading.Lock()
+
+    def get(self, key):
+        with self._lock:
+            hit = self._data.get(key)
+            if hit and time.monotonic() - hit[0] < CACHE_TTL_S:
+                return hit[1]
+            return None
+
+    def put(self, key, value):
+        with self._lock:
+            self._data[key] = (time.monotonic(), value)
+
+    def clear(self):
+        with self._lock:
+            self._data.clear()
+
+
+_cache = _Cache()
+
+
+class ColnectClient:
+    def __init__(self, transport: httpx.BaseTransport | None = None):
+        s = get_settings()
+        if not enabled():
+            raise ColnectUnavailable("Colnect is not configured (COLNECT_APP_ID / COLNECT_API_KEY)")
+        self._app = s.colnect_app_id.strip()
+        self._key = s.colnect_api_key.strip()
+        self._prefix = f"/{s.colnect_language}/api/{self._app}"
+        self._http = httpx.Client(base_url=BASE, http2=transport is None, transport=transport, timeout=30,
+                                  headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+
+    def _get(self, rest: str, cache: bool = True):
+        if cache and (hit := _cache.get(rest)) is not None:
+            return hit
+        path = f"{self._prefix}{rest}"
+        ts = str(int(time.time()))
+        sig = hmac.new(self._key.encode(), f"{path}>|<{ts}".encode(), hashlib.sha256).hexdigest()
+        try:
+            r = self._http.get(path, headers={"Capi-Timestamp": ts, "Capi-Hash": sig})
+        except httpx.HTTPError as exc:
+            raise ColnectUnavailable(f"Couldn't reach Colnect: {type(exc).__name__}") from exc
+        if r.status_code in (401, 403):
+            try:
+                msg = r.json().get("error", "")
+            except ValueError:
+                msg = ""
+            raise ColnectUnavailable(f"Colnect rejected the key ({r.status_code}{': ' + msg if msg else ''})")
+        if r.status_code != 200:
+            raise ColnectUnavailable(f"Colnect returned HTTP {r.status_code}")
+        try:
+            data = r.json()
+        except ValueError as exc:
+            raise ColnectUnavailable("Colnect returned something that isn't JSON") from exc
+        if cache:
+            _cache.put(rest, data)
+        return data
+
+    # --- lookups -------------------------------------------------------------------------------
+
+    def status(self) -> dict:
+        """Cheap check that the key works; also reports recent usage if Colnect returns it."""
+        usage = self._get("/request_count", cache=False)
+        return {"ok": True, "usage": usage}
+
+    def countries(self) -> list[tuple[int, str, int]]:
+        return [(int(r[0]), str(r[1]), int(r[2]) if len(r) > 2 else 0) for r in self._get("/countries/cat/stamps")]
+
+    def country_id(self, name: str) -> tuple[int, str] | None:
+        """Our country name → (Colnect ID, Colnect name). Picks the main entry over sub-entries
+        such as 'United Kingdom: Revenue Stamps'."""
+        want = COUNTRY_ALIASES.get(name.strip().lower(), name.strip())
+        rows = self.countries()
+        for cid, cname, _ in rows:
+            if cname.lower() == want.lower():
+                return cid, cname
+        starts = [r for r in rows if r[1].lower().startswith(want.lower()) and ":" not in r[1]]
+        if starts:
+            cid, cname, _ = max(starts, key=lambda r: r[2])
+            return cid, cname
+        return None
+
+    def items(self, ids: list[int]) -> list[Variant]:
+        titles = self._get("/field_titles/cat/stamps")
+        out = []
+        for i in range(0, len(ids), MAX_ITEMS_PER_CALL):
+            chunk = ids[i:i + MAX_ITEMS_PER_CALL]
+            data = self._get(f"/item/cat/stamps/id/{','.join(map(str, chunk))}/include_details/1")
+            if len(chunk) == 1:
+                rows = [data]
+            elif isinstance(data, dict):  # keyed by item ID: don't rely on order
+                rows = [data.get(str(cid), data.get(cid)) for cid in chunk]
+            else:
+                rows = data
+            for cid, row in zip(chunk, rows):
+                if isinstance(row, list):
+                    out.append(_variant(cid, titles, row))
+        return out
+
+    def list_ids(self, *filters: tuple[str, object]) -> list[int]:
+        """Item IDs for a filter path, e.g. ("country", 224), ("year", 1953)."""
+        path = "".join(f"/{k}/{v}" for k, v in filters)
+        ids, page = [], 1
+        while page <= 20:  # a sane bound on any one list
+            rows = self._get(f"/list/cat/stamps{path}" + (f"/page/{page}" if page > 1 else ""))
+            new = [int(r[0]) for r in rows or [] if int(r[0]) not in ids]
+            if not new:  # empty page, or the same records again: the list is complete
+                break
+            ids += new
+            page += 1
+        return ids
+
+    def find_variants(self, country: str, year: int, denomination: str = "") -> tuple[str, list[Variant]]:
+        """Colnect records for a country and year, narrowed to the denomination if given.
+        Returns (Colnect country name, variants)."""
+        found = self.country_id(country)
+        if not found:
+            raise ColnectUnavailable(f"Colnect has no country matching {country!r}")
+        cid, cname = found
+        variants = self.items(self.list_ids(("country", cid), ("year", year)))
+        if denomination:
+            from .vision import normalise_value
+            want = normalise_value(denomination)
+            same = [v for v in variants if normalise_value(v.denomination) == want]
+            variants = same
+        return cname, variants
+
+
+def _variant(cid: int, titles: list[str], row: list) -> Variant:
+    f = {t: (row[i] if i < len(row) else "") for i, t in enumerate(titles)}
+
+    def text(key) -> str:
+        v = f.get(key, "")
+        return ", ".join(map(str, v)) if isinstance(v, list) else str(v or "")
+
+    issued = text("Issued on")
+    year = int(issued[:4]) if issued[:4].isdigit() else None
+    face, currency = text("FaceValue"), _currency_code(text("Currency"))
+    colours = f.get("Colors")
+    colours = [str(c) for c in colours] if isinstance(colours, list) else []
+    return Variant(
+        colnect_id=cid, name=text("Name"), country=text("Country"), series=text("Series"),
+        catalogue_refs=parse_catalogue_codes(text("Catalog Codes")), issued=issued, year=year,
+        face_value=face, currency=currency, denomination=f"{face}{currency}" if face else "",
+        colours=colours, emission=text("Emission"), perforation=text("Perforation"),
+        printing=text("Printing"), gum=text("Gum"), paper=text("Paper"), watermark=text("Watermark"),
+        variant=text("Variant") if not text("Variant").isdigit() else "", description=text("Description"),
+    )
+
+
+# Fields that tell variants of the same stamp apart, in the order collectors usually check them
+DISTINGUISHING = (("watermark", "Watermark"), ("perforation", "Perforation"), ("gum", "Gum"),
+                  ("paper", "Paper"), ("printing", "Printing"), ("colours", "Colour"), ("issued", "Issued"),
+                  ("variant", "Variant"))
+
+
+def differences(variants: list[Variant]) -> list[dict]:
+    """The fields whose values differ between variants: the real questions to ask the collector."""
+    out = []
+    for attr, label in DISTINGUISHING:
+        values = []
+        for v in variants:
+            val = getattr(v, attr)
+            val = ", ".join(val) if isinstance(val, list) else val
+            if val and val not in values:
+                values.append(val)
+        if len(values) > 1:
+            out.append({"field": attr, "label": label, "options": values})
+    return out

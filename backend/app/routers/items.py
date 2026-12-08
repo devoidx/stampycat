@@ -188,6 +188,8 @@ def confirm(item_id: int, body: ConfirmIn, db: Session = Depends(get_db)):
                                   **{f: original.get(f, provenance.PREVIOUS) for f in copied}}
         else:
             provenance.mark(item, copied, provenance.MODEL)
+            for f, src in (d.get("field_sources") or {}).items():  # e.g. refs enriched from Colnect data
+                provenance.mark(item, [f], src)
         # Facts the user supplied as corrections were enforced on the candidate: they're the user's
         provenance.mark(item, (d.get("used_hints") or {}).keys(), provenance.USER)
 
@@ -204,9 +206,10 @@ def confirm(item_id: int, body: ConfirmIn, db: Session = Depends(get_db)):
     # Attach to the local catalogue (reuse an existing entry if the candidate came from one)
     entry = db.get(CatalogueEntry, entry_id) if entry_id else None
     if entry is None:
+        from_colnect = (item.field_sources or {}).get("catalogue_refs") == provenance.COLNECT
         entry = CatalogueEntry(country=item.country, issue_name=item.title, year=item.year,
                                denomination=item.denomination, catalogue_refs=item.catalogue_refs,
-                               source="confirmed")
+                               source=provenance.COLNECT if from_colnect else "confirmed")
         db.add(entry)
         db.flush()
     item.catalogue_entry_id = entry.id
@@ -286,6 +289,8 @@ def stats(db: Session = Depends(get_db)):
 @router.get("/meta")
 def meta():
     s = get_settings()
+    from ..services import colnect
     return {"kinds": ITEM_KINDS, "conditions": CONDITIONS, "vision_provider": s.vision_provider,
+            "colnect_enabled": colnect.enabled(), "colnect_attribution": colnect.ATTRIBUTION,
             "focus_countries": [c.strip() for c in s.focus_countries.split(",")],
             "currency": s.value_currency}

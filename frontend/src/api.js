@@ -61,6 +61,9 @@ export const api = {
   },
   imageUrl: (imageId, thumb = false, v = '') =>
     `/api/images/${imageId}?${new URLSearchParams({ ...(thumb ? { thumb: 1 } : {}), ...(v ? { v } : {}) })}`,
+  colnectStatus: () => req('/api/colnect/status'),
+  colnectLookup: (id, body) => req(`/api/items/${id}/colnect/lookup`, json('POST', body)),
+  colnectApply: (id, colnectId) => req(`/api/items/${id}/colnect/apply`, json('POST', { colnect_id: colnectId })),
   dismissRotation: (id) => req(`/api/items/${id}/dismiss-rotation`, { method: 'POST' }),
   rotate: (imageId, degrees) => req(`/api/images/${imageId}/rotate?degrees=${degrees}`, { method: 'POST' }),
 }

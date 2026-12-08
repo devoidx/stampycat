@@ -1,4 +1,6 @@
-import { Box, Container, Flex, Heading, HStack, Button, useColorMode, IconButton } from '@chakra-ui/react'
+import { useEffect, useState } from 'react'
+import { Box, Container, Flex, Heading, HStack, Button, Link, Text, useColorMode, IconButton } from '@chakra-ui/react'
+import { api } from './api.js'
 import { Link as RouterLink, Route, Routes } from 'react-router-dom'
 import Collection from './pages/Collection.jsx'
 import Upload from './pages/Upload.jsx'
@@ -6,6 +8,8 @@ import ItemDetail from './pages/ItemDetail.jsx'
 
 export default function App() {
   const { colorMode, toggleColorMode } = useColorMode()
+  const [meta, setMeta] = useState(null)
+  useEffect(() => { api.meta().then(setMeta).catch(() => {}) }, [])
   return (
     <Box minH="100vh">
       <Box as="header" borderBottomWidth="1px" py={3}>
@@ -28,6 +32,15 @@ export default function App() {
           <Route path="/items/:id" element={<ItemDetail />} />
         </Routes>
       </Container>
+      {meta?.colnect_enabled && (
+        <Box as="footer" borderTopWidth="1px" py={3} mt={8}>
+          <Container maxW="7xl">
+            <Text fontSize="xs" color="gray.500">
+              <Link href="https://colnect.com/en/stamps" isExternal>{meta.colnect_attribution}</Link>
+            </Text>
+          </Container>
+        </Box>
+      )}
     </Box>
   )
 }
