@@ -27,8 +27,11 @@ class Settings(BaseSettings):
     colnect_app_id: str = ""
     colnect_api_key: str = ""
     colnect_language: str = "en"
-    colnect_item_cache_days: int = 30       # stored stamp records
-    colnect_list_cache_hours: float = 20.0  # stored list results; capped below Colnect's 24-hour limit
+    colnect_item_cache_days: int = 0        # stored stamp records; 0 = keep until purged
+    # Stored list results (country/year/series). Colnect asks for its internal IDs not to be kept
+    # beyond 24 hours, so the default respects that. 0 = keep until purged (your call, your key).
+    colnect_list_cache_hours: float = 20.0
+    colnect_daily_limit: int = 0            # stop before this many requests per UTC day; 0 = no guard
 
     # Perceptual-hash Hamming distance at or below which two images are flagged as likely duplicates
     duplicate_threshold: int = 6

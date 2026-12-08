@@ -33,7 +33,11 @@ With a Colnect API key, an unconfirmed stamp gets a **Look up in Colnect** butto
 - **Setting it up:** set `COLNECT_APP_ID` and `COLNECT_API_KEY` in `.env`. Leave them blank and the app works exactly as without Colnect. A wrong or expired key just makes lookups report an error.
 - **Your own key:** each installation needs its own. Colnect issues keys per application and they must be kept confidential (Colnect Terms of Service, section 10). [Apply here](https://colnect.com/en/capi/apply_for_key).
 - **What follows the licence:** lookups happen only when you click; there's no background syncing, market prices or image search. Colnect's attribution is shown wherever its data appears.
-- **Saving requests:** results are stored in the database, so repeating a lookup costs nothing. Stamp records are kept for `COLNECT_ITEM_CACHE_DAYS` (30). Lists of a country's, year's or series' stamps are kept for `COLNECT_LIST_CACHE_HOURS` (20, never more than 24, as Colnect requires for its internal IDs). Only what you've looked up is stored.
+- **Saving requests:** results are stored in the database, so repeating a lookup costs nothing. Only what you've looked up is stored.
+  - **Stamp records** are kept until you clear them (`COLNECT_ITEM_CACHE_DAYS=0`, the default; set a number of days to refresh them).
+  - **Lists** of a country's, year's or series' stamps are kept for `COLNECT_LIST_CACHE_HOURS` (20 by default, and never more than 24 unless you set `0`). Colnect asks for its internal IDs in these lists not to be kept beyond 24 hours, because they change. **`0` keeps lists until you clear them: that goes beyond Colnect's guidance, so it's your decision for your key**, and a stale list can show the wrong stamps for a series until cleared.
+- **Daily limit:** set `COLNECT_DAILY_LIMIT` to your plan's limit (e.g. 80). The app counts its own requests and refuses new lookups before reaching it; stored answers keep working.
+- **The Colnect page** (header link) shows today's requests, what's stored, a connection check, **Clear stored results**, and **Remove all Colnect data**.
 - **If your key or membership lapses:** Colnect's terms say content derived from Colnect must be deleted. Every Colnect-derived field and every stored Colnect response is tracked, so one command removes it all and leaves your own entries:
   ```bash
   docker compose exec backend python -m app.purge colnect          # dry run
@@ -110,6 +114,8 @@ All settings are in `.env`; see `.env.example`. The main ones:
 | `DESIGN_MATCHING` | `true` | Compare new photos with your confirmed stamps by printed design |
 | `DESIGN_MATCH_MIN_DETAILS` | `40` | Matching details needed to call two photos the same design; raise it if unrelated stamps match |
 | `COLNECT_APP_ID`, `COLNECT_API_KEY` | (blank) | Optional Colnect catalogue key; see above |
+| `COLNECT_DAILY_LIMIT` | `0` (no guard) | Stop before this many Colnect requests per UTC day |
+| `COLNECT_LIST_CACHE_HOURS` | `20` | How long stored lists are reused; `0` = until cleared (beyond Colnect's guidance) |
 | `AUTO_ROTATE` | `false` | `false`: offer to rotate photos the AI thinks are on their side. `true`: rotate automatically (models sometimes get this wrong) |
 
 ## Development

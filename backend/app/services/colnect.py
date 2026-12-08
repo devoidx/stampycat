@@ -149,16 +149,57 @@ def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)  # stored naive, in UTC
 
 
+FOREVER = timedelta(days=36500)
+
+
 def _lifetime(key: str) -> timedelta | None:
-    """How long a stored response stays usable, or None if it shouldn't be stored."""
+    """How long a stored response stays usable, or None if it shouldn't be stored.
+    A setting of 0 means keep it until purged."""
     s = get_settings()
     if key.startswith("item:"):
-        return timedelta(days=s.colnect_item_cache_days)
+        return FOREVER if s.colnect_item_cache_days <= 0 else timedelta(days=s.colnect_item_cache_days)
     if key.startswith("get:/field_titles/"):
         return timedelta(days=7)
     if key.startswith(tuple("get:" + p for p in LIST_PREFIXES)):
+        if s.colnect_list_cache_hours <= 0:
+            return FOREVER  # explicitly chosen in .env; goes beyond Colnect's 24-hour guidance
         return timedelta(hours=min(s.colnect_list_cache_hours, MAX_LIST_HOURS))
     return None
+
+
+def _today() -> str:
+    return _now().date().isoformat()
+
+
+def usage_today() -> int:
+    from ..db import SessionLocal
+    from ..models import ColnectUsage
+    with SessionLocal() as db:
+        row = db.get(ColnectUsage, _today())
+        return row.requests if row else 0
+
+
+def _count_request() -> None:
+    from ..db import SessionLocal
+    from ..models import ColnectUsage
+    with SessionLocal() as db:
+        row = db.get(ColnectUsage, _today())
+        if row is None:
+            db.add(ColnectUsage(day=_today(), requests=1))
+        else:
+            row.requests += 1
+        db.commit()
+
+
+def clear_stored() -> int:
+    """Delete stored Colnect responses (not the Colnect data copied onto stamps). Returns rows deleted."""
+    from ..db import SessionLocal
+    from ..models import ColnectCache
+    with SessionLocal() as db:
+        n = db.query(ColnectCache).delete()
+        db.commit()
+    _cache.clear()
+    return n
 
 
 def _stored(key: str):
@@ -212,7 +253,13 @@ class ColnectClient:
         if cache and (hit := _stored(f"get:{rest}")) is not None:
             _cache.put(rest, hit)
             return hit
+        limit = get_settings().colnect_daily_limit
+        if limit > 0 and usage_today() >= limit:
+            raise ColnectUnavailable(
+                f"Daily Colnect limit reached ({limit} requests today, UTC). Stored results still work; "
+                "new lookups will be possible tomorrow.")
         self.calls += 1
+        _count_request()
         path = f"{self._prefix}{rest}"
         ts = str(int(time.time()))
         sig = hmac.new(self._key.encode(), f"{path}>|<{ts}".encode(), hashlib.sha256).hexdigest()

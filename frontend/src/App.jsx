@@ -5,6 +5,7 @@ import { Link as RouterLink, Route, Routes } from 'react-router-dom'
 import Collection from './pages/Collection.jsx'
 import Upload from './pages/Upload.jsx'
 import ItemDetail from './pages/ItemDetail.jsx'
+import ColnectPage from './pages/ColnectPage.jsx'
 
 export default function App() {
   const { colorMode, toggleColorMode } = useColorMode()
@@ -18,6 +19,7 @@ export default function App() {
             <Heading size="md" as={RouterLink} to="/">StampyCat</Heading>
             <HStack>
               <Button as={RouterLink} to="/" variant="ghost" size="sm">Album</Button>
+              {meta?.colnect_enabled && <Button as={RouterLink} to="/colnect" variant="ghost" size="sm">Colnect</Button>}
               <Button as={RouterLink} to="/upload" colorScheme="brand" size="sm">Add items</Button>
               <IconButton size="sm" variant="ghost" aria-label="Toggle colour mode"
                 onClick={toggleColorMode} icon={<span>{colorMode === 'dark' ? '☀' : '☾'}</span>} />
@@ -30,6 +32,7 @@ export default function App() {
           <Route path="/" element={<Collection />} />
           <Route path="/upload" element={<Upload />} />
           <Route path="/items/:id" element={<ItemDetail />} />
+          <Route path="/colnect" element={<ColnectPage />} />
         </Routes>
       </Container>
       {meta?.colnect_enabled && (
