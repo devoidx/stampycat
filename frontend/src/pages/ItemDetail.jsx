@@ -7,6 +7,7 @@ import {
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom'
 import { api, conditionLabel, fmtValue, label } from '../api.js'
 import { guideFor } from '../checkGuides.js'
+import ColnectLookup from '../components/ColnectLookup.jsx'
 
 const CANT_TELL = "Can't tell"
 const UNSURE = /^(unknown|unsure|not sure|can'?t tell|cannot (tell|determine)|unable to (tell|determine)|n\/?a)$/i
@@ -213,7 +214,11 @@ export default function ItemDetail() {
       const i = await api.item(id)
       setItem(i)
       const own = Object.fromEntries(EDITABLE.map((k) => [k, i[k] ?? '']))
-      const top = i.status !== 'confirmed' ? i.candidates.find((c) => c.source !== 'design_match') : null
+      // Once the item has its own country and title (typed, saved, or from Colnect), those win:
+      // don't pre-fill from, or confirm against, the AI's suggestion.
+      const hasOwnIdentity = Boolean(i.country && i.title)
+      const top = i.status !== 'confirmed' && !hasOwnIdentity
+        ? i.candidates.find((c) => c.source !== 'design_match') : null
       const start = top ? { ...own, ...prefillFrom(own, top.data) } : own
       setBase(start)
       setBaseCandidate(top ? top.id : null)
@@ -353,7 +358,11 @@ export default function ItemDetail() {
         )}
 
         <Divider />
-        <Heading size="sm">{item.status === 'confirmed' ? 'Details' : baseCandidate ? 'Check and correct' : 'Enter it yourself'}</Heading>
+        {meta?.colnect_enabled && item.status !== 'confirmed' && (
+          <ColnectLookup item={item} country={form.country} year={form.year} denomination={form.denomination}
+            onApplied={load} />
+        )}
+        <Heading size="sm">{item.status === 'confirmed' ? 'Details' : (baseCandidate || (item.country && item.title)) ? 'Check and correct' : 'Enter it yourself'}</Heading>
         {baseCandidate && (
           <Text fontSize="xs" color="gray.500">
             Pre-filled from the top suggestion. Change anything that's wrong, then <b>Save & confirm</b>.
@@ -399,6 +408,12 @@ export default function ItemDetail() {
         {Object.keys(item.field_sources || {}).length > 0 && (
           <Text fontSize="xs" color="gray.500">
             Tags show where each value came from: <b>you</b>, <b>AI</b> (check it), or <b>match</b> (an earlier confirmation).
+          </Text>
+        )}
+        {item.catalogue_refs?.Colnect && (
+          <Text fontSize="xs" color="gray.500">
+            <Link href={`https://colnect.com/en/stamps/stamp/${item.catalogue_refs.Colnect}`} isExternal textDecor="underline">
+              View this stamp on Colnect</Link>. {meta?.colnect_attribution}
           </Text>
         )}
         {item.value_source && <Text fontSize="xs" color="gray.500">Value source: {label(item.value_source)}. Interest figure only.</Text>}

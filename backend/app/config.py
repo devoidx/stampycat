@@ -23,7 +23,10 @@ class Settings(BaseSettings):
 
     # Catalogue providers, comma-separated, tried in order. "local" is always available.
     catalogue_providers: str = "local"
+    # Optional Colnect catalogue (CAPI). Both must be set to enable it; see services/colnect.py
+    colnect_app_id: str = ""
     colnect_api_key: str = ""
+    colnect_language: str = "en"
 
     # Perceptual-hash Hamming distance at or below which two images are flagged as likely duplicates
     duplicate_threshold: int = 6

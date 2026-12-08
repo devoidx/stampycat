@@ -3,10 +3,8 @@
 "local" is your own catalogue, built from identifications you've confirmed. It's the source of
 truth for this app and works with no external dependency.
 
-External providers plug in behind the same interface. Colnect is the obvious one for worldwide
-coverage, but its API is licensed per application: apply for a key and read the terms on
-caching/storing their data before enabling it. The class below is deliberately unimplemented
-rather than guessing endpoints.
+Colnect isn't a provider here: its licence allows lookups only when the collector asks, so it's
+an explicit action on the item page (services/colnect.py), not part of automatic identification.
 """
 
 from typing import Protocol
@@ -48,22 +46,11 @@ class LocalCatalogue:
                 score += 0.5 * len(want_words & words) / len(want_words | words)
             if score >= 0.5:
                 out.append({"catalogue_entry_id": row.id, "score": score, "catalogue_refs": row.catalogue_refs,
-                            "title": row.issue_name})
+                            "title": row.issue_name, "source": row.source})
         return sorted(out, key=lambda r: -r["score"])
 
 
-class ColnectCatalogue:
-    name = "colnect"
-
-    def lookup(self, db, *, country, year, denomination, title):
-        if not get_settings().colnect_api_key:
-            return []
-        # TODO: implement once you have API access + docs from Colnect. Map results to
-        # {"catalogue_refs": {"Colnect": id, "SG": ..., "Scott": ...}, "title": ..., "score": ...}
-        raise NotImplementedError("Colnect provider needs implementing against their API docs")
-
-
-_PROVIDERS = {"local": LocalCatalogue, "colnect": ColnectCatalogue}
+_PROVIDERS = {"local": LocalCatalogue}
 
 
 def get_providers() -> list[CatalogueProvider]:
