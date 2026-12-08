@@ -1,12 +1,81 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Alert, AlertIcon, Badge, Box, Button, Card, CardBody, Flex, Heading, HStack, Link, Spinner, Stack, Text, useToast,
 } from '@chakra-ui/react'
 import { api } from '../api.js'
+import { termFor } from '../checkGuides.js'
 
 // Look up the stamp in Colnect from the country, year and value in the edit form. Only runs when
 // clicked (the Colnect licence allows lookups on the collector's request only), and saves nothing
 // until a record is chosen.
+function TermNote({ text }) {
+  const [open, setOpen] = useState(false)
+  const t = termFor(text)
+  if (!t) return null
+  return (
+    <Box fontSize="xs">
+      <Button size="xs" variant="link" colorScheme="blue" onClick={() => setOpen(!open)}>{open ? 'Hide' : t.title}</Button>
+      {open && (
+        <Stack as="ol" pl={4} mt={1} spacing={1} borderRadius="md" bg="blackAlpha.200" p={2}>
+          {t.steps.map((st, i) => <Text as="li" key={i} ml={3}>{st}</Text>)}
+        </Stack>
+      )}
+    </Box>
+  )
+}
+
+// Your own catalogue first (free), then Colnect (uses requests).
+function InYourCollection({ item, country, year, denomination, onApplied }) {
+  const toast = useToast()
+  const [hits, setHits] = useState(null)
+  useEffect(() => {
+    if (!country) { setHits(null); return }
+    const t = setTimeout(() => {
+      api.catalogueMatches(item.id, { country, year, denomination }).then(setHits).catch(() => setHits(null))
+    }, 400)
+    return () => clearTimeout(t)
+  }, [item.id, country, year, denomination])
+  if (!hits || hits.length === 0) return null
+  const use = async (h) => {
+    try {
+      await api.catalogueApply(item.id, h.entry_id)
+      toast({ status: 'success', title: `Set to “${h.title}”`, description: 'Check it, then Save & confirm.' })
+      onApplied()
+    } catch (e) { toast({ status: 'error', title: e.message }) }
+  }
+  return (
+    <Box borderWidth="1px" borderRadius="md" p={3}>
+      <Heading size="xs">In your collection</Heading>
+      <Text fontSize="xs" color="gray.500" mb={2}>
+        {country}{denomination ? `, ${denomination}` : ''}: stamps you've already confirmed. No Colnect requests used.
+      </Text>
+      <Stack spacing={2}>
+        {hits.map((h) => (
+          <Flex key={h.entry_id} justify="space-between" align="center" gap={2} wrap="wrap" fontSize="sm">
+            <Box>
+              <Text fontWeight="semibold">{h.title}</Text>
+              <Text fontSize="xs" color="gray.500">
+                {[h.year, h.denomination, Object.entries(h.catalogue_refs || {}).filter(([k]) => k !== 'Colnect').map(([k, v]) => `${k} ${v}`).join(' ')].filter(Boolean).join(' · ')}
+                {' · '}you have {h.owned.count}
+              </Text>
+            </Box>
+            <Button size="xs" variant="outline" onClick={() => use(h)}>Same as this one</Button>
+          </Flex>
+        ))}
+      </Stack>
+    </Box>
+  )
+}
+
+export function CatalogueLookup(props) {
+  return (
+    <Stack spacing={3}>
+      <InYourCollection {...props} />
+      {props.colnectEnabled && <ColnectLookup {...props} />}
+    </Stack>
+  )
+}
+
 export default function ColnectLookup({ item, country, year, denomination, onApplied }) {
   const toast = useToast()
   const [busy, setBusy] = useState(false)
@@ -87,6 +156,7 @@ export default function ColnectLookup({ item, country, year, denomination, onApp
                     <Text key={d.field}><b>{d.label}:</b> {d.options.join(' · ')}</Text>
                   ))}
                   <Text fontSize="xs" color="gray.500">Check these on your stamp to choose.</Text>
+                  <TermNote text={result.variants.map((v) => v.series + ' ' + v.name).join(' ')} />
                 </Box>
               )}
               {result.variants.map((v) => (

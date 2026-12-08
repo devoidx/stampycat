@@ -84,4 +84,29 @@ export const GUIDES = [
   },
 ]
 
+// Terms explained wherever they appear (not tied to a question)
+export const TERMS = [
+  {
+    match: /\bohms\b|o\.h\.m\.s|perfin|official/i,
+    title: 'What does "OHMS" mean?',
+    steps: [
+      'OHMS stands for "On His (or Her) Majesty\'s Service": stamps set aside for government departments\' official mail.',
+      'To stop them being used privately, some were punched with the letters O H M S in tiny holes (called "perfins", short for perforated initials); later ones were overprinted with the letters, or with a "G".',
+      'Hold the stamp up to a light: punched letters show as a pattern of small holes through the middle of the stamp.',
+      'Collectors catalogue them separately from the ordinary stamp, and "Large" and "Small" refer to the size of the punched letters.',
+    ],
+  },
+  {
+    match: /overprint|surcharge/i,
+    title: 'Overprints and surcharges',
+    steps: [
+      'An overprint is extra printing added on top of a finished stamp: a new value (a surcharge), a place name, an anniversary, or "OHMS"/"SPECIMEN".',
+      'It\'s usually in a different ink and sits over the design. Under a magnifier the overprint ink lies on top of the original printing.',
+      'Overprinted stamps are separate catalogue entries, and forged overprints exist for valuable ones.',
+    ],
+  },
+]
+
+export const termFor = (text = '') => TERMS.find((t) => t.match.test(text))
+
 export const guideFor = (questionText = '') => GUIDES.find((g) => g.match.test(questionText))

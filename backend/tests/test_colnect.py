@@ -401,3 +401,12 @@ def test_no_wasted_page_requests(client, capi):
     assert not any("/page/" in c for c in capi.calls), capi.calls
     lists = [c for c in capi.calls if "/list/" in c]
     assert len(lists) == 2  # the year list and the series list, one request each
+
+
+def test_differences_lead_with_the_issue_when_it_differs():
+    a = colnect._variant(9001, TITLES, ITEMS[9001])
+    b = colnect._variant(9002, TITLES, ITEMS[9002])
+    b.series = 'Test Queen Definitive - Perforated "OHMS"'
+    diff = colnect.differences([a, b])
+    assert diff[0]["field"] == "series" and diff[0]["label"] == "Issue"
+    assert 'Test Queen Definitive - Perforated "OHMS"' in diff[0]["options"]
