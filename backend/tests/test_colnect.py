@@ -62,6 +62,10 @@ class FakeCapi:
             return httpx.Response(200, json=[])
         if rest == "/countries/cat/stamps":
             return httpx.Response(200, json=COUNTRIES)
+        if rest == "/years/cat/stamps/country/5":
+            return httpx.Response(200, json=[[1955, 1], [1953, 2]])
+        if rest == "/series/cat/stamps/country/5":
+            return httpx.Response(200, json=[[1, "Test Queen Definitive", 3], [2, "Something else", 4]])
         if rest == "/field_titles/cat/stamps":
             return httpx.Response(200, json=TITLES)
         if rest == "/list/cat/stamps/country/5/year/1953":
@@ -291,7 +295,7 @@ def test_daily_limit_stops_new_requests_but_not_stored_answers(client, capi, mon
     assert again.status_code == 200 and again.json()["api_calls"] == 0  # stored answers still work
 
     other = client.post(f"/api/items/{item_id}/colnect/lookup", json={"country": "Otherland", "year": 1953})
-    assert other.status_code == 502 and "Daily Colnect limit reached" in other.json()["detail"]
+    assert other.status_code == 502 and "Only 0 Colnect requests left today" in other.json()["detail"]
     assert client.get("/api/colnect/usage").json()["requests_today"] == used  # nothing was sent
 
 
@@ -320,3 +324,80 @@ def test_clear_stored_and_purge_endpoints(client, capi):
     r = client.post("/api/colnect/purge", json={"confirm": "REMOVE"})
     assert r.status_code == 200 and r.json()["fields_cleared"] >= 1
     assert client.get(f"/api/items/{item_id}").json()["catalogue_refs"] == {}
+
+
+
+def _fresh_budget():
+    from app.db import SessionLocal
+    from app.models import ColnectUsage
+    with SessionLocal() as db:
+        db.query(ColnectUsage).delete()
+        db.commit()
+    colnect.clear_stored()
+
+
+def test_out_of_requests_part_way_returns_partial_results(client, capi, monkeypatch):
+    """The year search works, then the budget runs out while widening to the whole series."""
+    from app.config import get_settings
+    _fresh_budget()
+    # countries, years index, year list, field titles, year items = 5; the series index would be the 6th
+    monkeypatch.setattr(get_settings(), "colnect_daily_limit", 5)
+    item_id = _new_item(client)
+    r = client.post(f"/api/items/{item_id}/colnect/lookup", json={"country": "Testland", "year": 1953, "denomination": "½d"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [v["colnect_id"] for v in body["variants"]] == [9001]  # found in the year search
+    assert "stopped early" in body["incomplete"] and "Daily Colnect limit reached" in body["incomplete"]
+    assert body["api_calls"] == 5 and body["requests_today"] == 5
+
+    # Next day (fresh budget, same storage): only the missing requests are made, and the list is complete
+    from app.db import SessionLocal
+    from app.models import ColnectUsage
+    with SessionLocal() as db:
+        db.query(ColnectUsage).delete()
+        db.commit()
+    colnect._cache.clear()
+    capi.calls.clear()
+    body = client.post(f"/api/items/{item_id}/colnect/lookup",
+                       json={"country": "Testland", "year": 1953, "denomination": "½d"}).json()
+    assert body["incomplete"] == "" and [v["colnect_id"] for v in body["variants"]] == [9001, 9002]
+    assert not any("/year/" in c or "/countries/" in c for c in capi.calls)  # those came from storage
+
+
+def test_network_failure_while_widening_returns_partial(client, capi, monkeypatch):
+    _fresh_budget()
+    original = capi.__call__
+
+    def flaky(request):
+        if "/series/" in request.url.path:
+            raise httpx.ReadTimeout("slow")
+        return original(request)
+    monkeypatch.setattr(colnect, "ColnectClient", lambda: _ORIGINAL(transport=httpx.MockTransport(flaky)))
+    item_id = _new_item(client)
+    body = client.post(f"/api/items/{item_id}/colnect/lookup",
+                       json={"country": "Testland", "year": 1953, "denomination": "½d"}).json()
+    assert [v["colnect_id"] for v in body["variants"]] == [9001]
+    assert "Couldn't reach Colnect" in body["incomplete"]
+
+
+def test_refuses_up_front_when_too_few_requests_left(client, capi, monkeypatch):
+    from app.config import get_settings
+    _fresh_budget()
+    monkeypatch.setattr(get_settings(), "colnect_daily_limit", 1)
+    item_id = _new_item(client)
+    capi.calls.clear()
+    r = client.post(f"/api/items/{item_id}/colnect/lookup", json={"country": "Testland", "year": 1953})
+    assert r.status_code == 502 and "Only 1 Colnect request left today" in r.json()["detail"]
+    assert capi.calls == []  # the last request wasn't spent on a lookup that couldn't finish
+
+
+
+def test_no_wasted_page_requests(client, capi):
+    """Known counts mean no request for an empty 'next page'."""
+    _fresh_budget()
+    item_id = _new_item(client)
+    capi.calls.clear()
+    client.post(f"/api/items/{item_id}/colnect/lookup", json={"country": "Testland", "year": 1953, "denomination": "½d"})
+    assert not any("/page/" in c for c in capi.calls), capi.calls
+    lists = [c for c in capi.calls if "/list/" in c]
+    assert len(lists) == 2  # the year list and the series list, one request each

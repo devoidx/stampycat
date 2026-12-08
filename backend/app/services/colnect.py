@@ -244,6 +244,7 @@ class ColnectClient:
         self._key = s.colnect_api_key.strip()
         self._prefix = f"/{s.colnect_language}/api/{self._app}"
         self.calls = 0  # requests actually sent to Colnect by this client
+        self.stopped_early: str | None = None  # why a lookup returned incomplete results, if it did
         self._http = httpx.Client(base_url=BASE, http2=transport is None, transport=transport, timeout=30,
                                   headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
 
@@ -308,8 +309,9 @@ class ColnectClient:
             return cid, cname
         return None
 
-    def items(self, ids: list[int]) -> list[Variant]:
-        """Stamp records, from storage where possible; only missing ones are fetched (50 per call)."""
+    def items(self, ids: list[int], allow_partial: bool = False) -> list[Variant]:
+        """Stamp records, from storage where possible; only missing ones are fetched (50 per call).
+        With allow_partial, a failure part-way returns what was fetched and sets self.stopped_early."""
         found: dict[int, Variant] = {}
         missing = []
         for cid in ids:
@@ -318,6 +320,16 @@ class ColnectClient:
                 found[cid] = Variant(**hit)
             else:
                 missing.append(cid)
+        if missing:
+            try:
+                self._fetch_items(missing, found)
+            except ColnectUnavailable as exc:
+                if not allow_partial:
+                    raise
+                self.stopped_early = str(exc)
+        return [found[c] for c in ids if c in found]
+
+    def _fetch_items(self, missing: list[int], found: dict) -> None:
         if missing:
             titles = self._get("/field_titles/cat/stamps")
             for i in range(0, len(missing), MAX_ITEMS_PER_CALL):
@@ -334,10 +346,14 @@ class ColnectClient:
                         v = _variant(cid, titles, row)
                         found[cid] = v
                         _store(f"item:{cid}", v.as_dict())
-        return [found[c] for c in ids if c in found]
 
-    def list_rows(self, *filters: tuple[str, object]) -> list[tuple[int, int | None]]:
-        """(item ID, series ID) for a filter path, e.g. ("country", 224), ("year", 1953)."""
+    def list_rows(self, *filters: tuple[str, object], expected: int | None = None) -> list[tuple[int, int | None]]:
+        """(item ID, series ID) for a filter path, e.g. ("country", 224), ("year", 1953).
+
+        Colnect pages long lists. Asking for a next page that turns out empty costs a request, so
+        when the expected count is known (from the years or series index) another page is only
+        requested while records are still missing. Without a count, another page is only requested
+        after a page of 50 or more."""
         path = "".join(f"/{k}/{v}" for k, v in filters)
         out, seen, page = [], set(), 1
         while page <= 20:  # a sane bound on any one list
@@ -349,8 +365,28 @@ class ColnectClient:
                 seen.add(int(r[0]))
                 series = r[1] if len(r) > 1 and isinstance(r[1], int) else None
                 out.append((int(r[0]), series))
+            if expected is not None and len(out) >= expected:
+                break
+            if expected is None and len(rows) < 50:
+                break
             page += 1
         return out
+
+    def year_count(self, country_id: int, year: int) -> int | None:
+        for row in self._get(f"/years/cat/stamps/country/{country_id}") or []:
+            if int(row[0]) == year:
+                return int(row[1]) if len(row) > 1 else None
+        return 0  # Colnect lists no stamps for that year
+
+    def series_count(self, country_id: int, series_id: int) -> int | None:
+        for row in self._get(f"/series/cat/stamps/country/{country_id}") or []:
+            if int(row[0]) == series_id:
+                return int(row[2]) if len(row) > 2 else None
+        return None
+
+    def remaining_today(self) -> int | None:
+        limit = get_settings().colnect_daily_limit
+        return None if limit <= 0 else max(0, limit - usage_today())
 
     def find_variants(self, country: str, year: int, denomination: str = "") -> tuple[str, list[Variant], list[str]]:
         """Colnect records for a country and year, narrowed to the denomination if given.
@@ -359,31 +395,58 @@ class ColnectClient:
         ½d Wilding ran 1953-1967), and every printing looks the same in a photo. So when the
         year search finds the stamp, the search widens to the whole series across all years,
         still filtered to the same value. Returns (Colnect country name, variants, series widened to).
+
+        If the widening is cut short (daily limit, network or Colnect error), what was found is
+        returned and self.stopped_early says why; everything fetched is stored, so a later lookup
+        only requests what's missing.
         """
         from .vision import normalise_value
+
+        # Don't start a lookup that can't get anywhere: one with nothing stored needs at least the
+        # countries list (or the year list) plus one stamp-record request.
+        remaining = self.remaining_today()
+        if remaining is not None and remaining < 2 and _stored("get:/countries/cat/stamps") is None:
+            raise ColnectUnavailable(
+                f"Only {remaining} Colnect request{'s' if remaining != 1 else ''} left today; a lookup needs at "
+                "least 2. Try again tomorrow (UTC).")
         found = self.country_id(country)
         if not found:
             raise ColnectUnavailable(f"Colnect has no country matching {country!r}")
         cid, cname = found
+        year_key = f"get:/list/cat/stamps/country/{cid}/year/{year}"  # stored → no request needed
+        remaining = self.remaining_today()
+        if remaining is not None and remaining < 2 and _stored(year_key) is None:
+            raise ColnectUnavailable(
+                f"Only {remaining} Colnect request{'s' if remaining != 1 else ''} left today, not enough to search "
+                f"{year}. Try again tomorrow (UTC).")
         want = normalise_value(denomination) if denomination else ""
 
         def keep(v: Variant) -> bool:
             return not want or normalise_value(v.denomination) == want
 
-        year_rows = self.list_rows(("country", cid), ("year", year))
+        expected = self.year_count(cid, year)
+        if expected == 0:
+            return cname, [], []
+        year_rows = self.list_rows(("country", cid), ("year", year), expected=expected)
         series_of = dict(year_rows)
-        matches = [v for v in self.items([i for i, _ in year_rows]) if keep(v)]
-        if not want:
-            return cname, matches, []  # no value to narrow by: a whole series would be too much
+        matches = [v for v in self.items([i for i, _ in year_rows], allow_partial=True) if keep(v)]
+        if not want or self.stopped_early:
+            return cname, matches, []  # no value to narrow by, or out of requests already
 
         widened, by_id = [], {v.colnect_id: v for v in matches}
-        for sid in list(dict.fromkeys(series_of.get(v.colnect_id) for v in matches if series_of.get(v.colnect_id)))[:3]:
-            series_ids = [i for i, _ in self.list_rows(("country", cid), ("series", sid)) if i not in by_id]
-            extra = [v for v in self.items(series_ids) if keep(v)]
-            for v in extra:
-                by_id[v.colnect_id] = v
-            names = {v.series for v in matches + extra if v.series}
-            widened += sorted(names)
+        try:
+            for sid in list(dict.fromkeys(series_of.get(v.colnect_id) for v in matches
+                                          if series_of.get(v.colnect_id)))[:3]:
+                listed = self.list_rows(("country", cid), ("series", sid), expected=self.series_count(cid, sid))
+                series_ids = [i for i, _ in listed if i not in by_id]
+                extra = [v for v in self.items(series_ids, allow_partial=True) if keep(v)]
+                for v in extra:
+                    by_id[v.colnect_id] = v
+                widened += sorted({v.series for v in matches + extra if v.series})
+                if self.stopped_early:
+                    break
+        except ColnectUnavailable as exc:
+            self.stopped_early = str(exc)
         variants = sorted(by_id.values(), key=lambda v: (v.issued or "9999", v.colnect_id))
         return cname, variants, list(dict.fromkeys(widened))
 

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import {
-  Badge, Box, Button, Card, CardBody, Flex, Heading, HStack, Link, Spinner, Stack, Text, useToast,
+  Alert, AlertIcon, Badge, Box, Button, Card, CardBody, Flex, Heading, HStack, Link, Spinner, Stack, Text, useToast,
 } from '@chakra-ui/react'
 import { api } from '../api.js'
 
@@ -53,6 +53,12 @@ export default function ColnectLookup({ item, country, year, denomination, onApp
 
       {result && (
         <Stack mt={3} spacing={3}>
+          {result.incomplete && (
+            <Alert status="warning" borderRadius="md" fontSize="sm">
+              <AlertIcon />
+              {result.incomplete} Don't assume the right printing is in this list yet.
+            </Alert>
+          )}
           {result.variants.length === 0 ? (
             <Text fontSize="sm">
               No {result.colnect_country} stamps from {year}{denomination ? ` with value ${denomination}` : ''} found.
