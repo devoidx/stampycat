@@ -131,3 +131,10 @@ class ColnectCache(Base):
     key: Mapped[str] = mapped_column(String(300), primary_key=True)  # "item:1731" or "get:/list/..."
     payload: Mapped[dict | list] = mapped_column(JSON)
     fetched_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+
+class ColnectUsage(Base):
+    """Requests this app has sent to Colnect, per UTC day, so it can stop before the daily limit."""
+    __tablename__ = "colnect_usage"
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM-DD (UTC)
+    requests: Mapped[int] = mapped_column(Integer, default=0)

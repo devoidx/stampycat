@@ -268,3 +268,55 @@ def test_purge_deletes_stored_colnect_responses(client, capi):
         result = provenance.purge_source(db, "colnect")
         assert result["stored_responses_deleted"] > 0
         assert db.query(ColnectCache).count() == 0
+
+
+def test_daily_limit_stops_new_requests_but_not_stored_answers(client, capi, monkeypatch):
+    from app.config import get_settings
+    from app.db import SessionLocal
+    from app.models import ColnectUsage
+    with SessionLocal() as db:
+        db.query(ColnectUsage).delete()
+        db.commit()
+    colnect.clear_stored()
+    item_id = _new_item(client)
+    ask = {"country": "Testland", "year": 1953, "denomination": "½d"}
+    first = client.post(f"/api/items/{item_id}/colnect/lookup", json=ask).json()
+    used = first["requests_today"]
+    assert used == first["api_calls"] > 0
+    assert client.get("/api/colnect/usage").json()["requests_today"] == used
+
+    monkeypatch.setattr(get_settings(), "colnect_daily_limit", used)  # limit now reached
+    colnect._cache.clear()
+    again = client.post(f"/api/items/{item_id}/colnect/lookup", json=ask)
+    assert again.status_code == 200 and again.json()["api_calls"] == 0  # stored answers still work
+
+    other = client.post(f"/api/items/{item_id}/colnect/lookup", json={"country": "Otherland", "year": 1953})
+    assert other.status_code == 502 and "Daily Colnect limit reached" in other.json()["detail"]
+    assert client.get("/api/colnect/usage").json()["requests_today"] == used  # nothing was sent
+
+
+def test_lists_kept_forever_only_when_chosen(monkeypatch):
+    from datetime import timedelta
+    from app.config import get_settings
+    key = "get:/list/cat/stamps/country/5/year/1953"
+    assert colnect._lifetime(key) <= timedelta(hours=24)  # default respects Colnect's guidance
+    assert colnect._lifetime("item:9001") == colnect.FOREVER  # stamp records: until purged
+    monkeypatch.setattr(get_settings(), "colnect_list_cache_hours", 0)
+    assert colnect._lifetime(key) == colnect.FOREVER
+
+
+def test_clear_stored_and_purge_endpoints(client, capi):
+    item_id = _new_item(client)
+    client.post(f"/api/items/{item_id}/colnect/lookup", json={"country": "Testland", "year": 1953, "denomination": "½d"})
+    client.post(f"/api/items/{item_id}/colnect/apply", json={"colnect_id": 9001})
+    assert client.get("/api/colnect/usage").json()["stored"]["stamp_records"] > 0
+
+    r = client.post("/api/colnect/clear-stored").json()
+    assert r["stored_responses_deleted"] > 0
+    assert client.get("/api/colnect/usage").json()["stored"] == {"stamp_records": 0, "lists": 0}
+    assert client.get(f"/api/items/{item_id}").json()["catalogue_refs"]["Colnect"] == "9001"  # stamp untouched
+
+    assert client.post("/api/colnect/purge", json={"confirm": "yes"}).status_code == 422
+    r = client.post("/api/colnect/purge", json={"confirm": "REMOVE"})
+    assert r.status_code == 200 and r.json()["fields_cleared"] >= 1
+    assert client.get(f"/api/items/{item_id}").json()["catalogue_refs"] == {}
