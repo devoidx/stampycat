@@ -63,6 +63,17 @@ export default function ColnectLookup({ item, country, year, denomination, onApp
               <Text fontSize="sm">
                 {result.variants.length} {result.colnect_country} record{result.variants.length > 1 ? 's' : ''} found.
               </Text>
+              {result.widened_to_series?.length > 0 && (
+                <Text fontSize="xs" color="gray.500">
+                  Includes every {denomination} printing of {result.widened_to_series.map((n) => `“${n}”`).join(', ')} in
+                  every year, not just {year}: later printings often look identical in a photo.
+                </Text>
+              )}
+              {result.variants.length > 1 && result.differences.length === 0 && (
+                <Text fontSize="xs" color="orange.400">
+                  Colnect lists no difference between these in the fields StampyCat reads; use View on Colnect to compare.
+                </Text>
+              )}
               {result.differences.length > 0 && (
                 <Box fontSize="sm" borderLeftWidth="3px" borderColor="orange.300" pl={3}>
                   <Text fontWeight="semibold">What tells these apart</Text>

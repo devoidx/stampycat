@@ -43,18 +43,19 @@ class LookupIn(BaseModel):
 
 @router.post("/items/{item_id}/colnect/lookup")
 def lookup(item_id: int, body: LookupIn, db: Session = Depends(get_db)):
-    """Colnect records for this country and year (narrowed to the denomination, if given), plus the
-    fields that tell them apart. Nothing is saved."""
+    """Colnect records for this country and year (narrowed to the denomination, if given), widened to
+    every printing of the same series and value, plus the fields that tell them apart. Nothing is saved."""
     _get(db, item_id)
     client = _client()
     try:
-        cname, variants = client.find_variants(body.country, body.year, body.denomination)
+        cname, variants, series = client.find_variants(body.country, body.year, body.denomination)
     except colnect.ColnectUnavailable as exc:
         raise HTTPException(502, str(exc)) from exc
     return {
         "colnect_country": cname,
         "variants": [{**v.as_dict(), "url": item_url(v.colnect_id)} for v in variants],
         "differences": colnect.differences(variants),
+        "widened_to_series": series,
         "attribution": colnect.ATTRIBUTION,
         "attribution_url": colnect.ATTRIBUTION_URL,
     }

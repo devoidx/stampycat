@@ -218,33 +218,56 @@ class ColnectClient:
                     out.append(_variant(cid, titles, row))
         return out
 
-    def list_ids(self, *filters: tuple[str, object]) -> list[int]:
-        """Item IDs for a filter path, e.g. ("country", 224), ("year", 1953)."""
+    def list_rows(self, *filters: tuple[str, object]) -> list[tuple[int, int | None]]:
+        """(item ID, series ID) for a filter path, e.g. ("country", 224), ("year", 1953)."""
         path = "".join(f"/{k}/{v}" for k, v in filters)
-        ids, page = [], 1
+        out, seen, page = [], set(), 1
         while page <= 20:  # a sane bound on any one list
             rows = self._get(f"/list/cat/stamps{path}" + (f"/page/{page}" if page > 1 else ""))
-            new = [int(r[0]) for r in rows or [] if int(r[0]) not in ids]
+            new = [r for r in rows or [] if int(r[0]) not in seen]
             if not new:  # empty page, or the same records again: the list is complete
                 break
-            ids += new
+            for r in new:
+                seen.add(int(r[0]))
+                series = r[1] if len(r) > 1 and isinstance(r[1], int) else None
+                out.append((int(r[0]), series))
             page += 1
-        return ids
+        return out
 
-    def find_variants(self, country: str, year: int, denomination: str = "") -> tuple[str, list[Variant]]:
+    def find_variants(self, country: str, year: int, denomination: str = "") -> tuple[str, list[Variant], list[str]]:
         """Colnect records for a country and year, narrowed to the denomination if given.
-        Returns (Colnect country name, variants)."""
+
+        A design is often reissued for years with a different watermark, paper or phosphor (the
+        ½d Wilding ran 1953-1967), and every printing looks the same in a photo. So when the
+        year search finds the stamp, the search widens to the whole series across all years,
+        still filtered to the same value. Returns (Colnect country name, variants, series widened to).
+        """
+        from .vision import normalise_value
         found = self.country_id(country)
         if not found:
             raise ColnectUnavailable(f"Colnect has no country matching {country!r}")
         cid, cname = found
-        variants = self.items(self.list_ids(("country", cid), ("year", year)))
-        if denomination:
-            from .vision import normalise_value
-            want = normalise_value(denomination)
-            same = [v for v in variants if normalise_value(v.denomination) == want]
-            variants = same
-        return cname, variants
+        want = normalise_value(denomination) if denomination else ""
+
+        def keep(v: Variant) -> bool:
+            return not want or normalise_value(v.denomination) == want
+
+        year_rows = self.list_rows(("country", cid), ("year", year))
+        series_of = dict(year_rows)
+        matches = [v for v in self.items([i for i, _ in year_rows]) if keep(v)]
+        if not want:
+            return cname, matches, []  # no value to narrow by: a whole series would be too much
+
+        widened, by_id = [], {v.colnect_id: v for v in matches}
+        for sid in list(dict.fromkeys(series_of.get(v.colnect_id) for v in matches if series_of.get(v.colnect_id)))[:3]:
+            series_ids = [i for i, _ in self.list_rows(("country", cid), ("series", sid)) if i not in by_id]
+            extra = [v for v in self.items(series_ids) if keep(v)]
+            for v in extra:
+                by_id[v.colnect_id] = v
+            names = {v.series for v in matches + extra if v.series}
+            widened += sorted(names)
+        variants = sorted(by_id.values(), key=lambda v: (v.issued or "9999", v.colnect_id))
+        return cname, variants, list(dict.fromkeys(widened))
 
 
 def _variant(cid: int, titles: list[str], row: list) -> Variant:
