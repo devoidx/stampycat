@@ -91,6 +91,10 @@ def lookup(item_id: int, body: LookupIn, db: Session = Depends(get_db)):
         "variants": [{**v.as_dict(), "url": item_url(v.colnect_id)} for v in variants],
         "differences": colnect.differences(variants),
         "widened_to_series": series,
+        # Set when the search stopped part-way: the list may be missing records
+        "incomplete": (f"The search stopped early ({client.stopped_early}). Some records may be missing. "
+                       "Look up again later to complete it: what was already fetched won't be requested again.")
+                      if client.stopped_early else "",
         "api_calls": client.calls,
         "requests_today": colnect.usage_today(),
         "attribution": colnect.ATTRIBUTION,
