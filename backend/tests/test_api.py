@@ -281,7 +281,8 @@ def test_purge_clears_only_that_source(client):
         db.commit()
 
         result = provenance.purge_source(db, provenance.COLNECT)
-        assert result == {"items_changed": 1, "fields_cleared": 1, "catalogue_entries_deleted": 1}
+        assert {k: result[k] for k in ("items_changed", "fields_cleared", "catalogue_entries_deleted")} == \
+            {"items_changed": 1, "fields_cleared": 1, "catalogue_entries_deleted": 1}
 
     item = client.get(f"/api/items/{item_id}").json()
     assert item["catalogue_refs"] == {} and "catalogue_refs" not in item["field_sources"]

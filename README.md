@@ -33,7 +33,8 @@ With a Colnect API key, an unconfirmed stamp gets a **Look up in Colnect** butto
 - **Setting it up:** set `COLNECT_APP_ID` and `COLNECT_API_KEY` in `.env`. Leave them blank and the app works exactly as without Colnect. A wrong or expired key just makes lookups report an error.
 - **Your own key:** each installation needs its own. Colnect issues keys per application and they must be kept confidential (Colnect Terms of Service, section 10). [Apply here](https://colnect.com/en/capi/apply_for_key).
 - **What follows the licence:** lookups happen only when you click; there's no background syncing, market prices or image search. Colnect's attribution is shown wherever its data appears.
-- **If your key or membership lapses:** Colnect's terms say content derived from Colnect must be deleted. Every Colnect-derived field is tracked, so one command removes it all and leaves your own entries:
+- **Saving requests:** results are stored in the database, so repeating a lookup costs nothing. Stamp records are kept for `COLNECT_ITEM_CACHE_DAYS` (30). Lists of a country's, year's or series' stamps are kept for `COLNECT_LIST_CACHE_HOURS` (20, never more than 24, as Colnect requires for its internal IDs). Only what you've looked up is stored.
+- **If your key or membership lapses:** Colnect's terms say content derived from Colnect must be deleted. Every Colnect-derived field and every stored Colnect response is tracked, so one command removes it all and leaves your own entries:
   ```bash
   docker compose exec backend python -m app.purge colnect          # dry run
   docker compose exec backend python -m app.purge colnect --yes

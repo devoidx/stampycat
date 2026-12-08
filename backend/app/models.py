@@ -118,3 +118,16 @@ class Candidate(Base):
     # Things the photo can't settle: [{"question": "...", "options": [...], "why": "..."}]
     questions: Mapped[list] = mapped_column(JSON, default=list)
     item: Mapped[Item] = relationship(back_populates="candidates")
+
+
+class ColnectCache(Base):
+    """Stored Colnect responses, so repeat lookups don't spend API calls.
+
+    Only what the collector looked up is stored (nothing is fetched in advance). List results hold
+    Colnect's internal filter IDs, which mustn't be kept for more than 24 hours; stamp records last
+    longer. All of it is Colnect's content: `python -m app.purge colnect` deletes the lot.
+    """
+    __tablename__ = "colnect_cache"
+    key: Mapped[str] = mapped_column(String(300), primary_key=True)  # "item:1731" or "get:/list/..."
+    payload: Mapped[dict | list] = mapped_column(JSON)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime, index=True)

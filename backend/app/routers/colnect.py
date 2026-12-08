@@ -30,9 +30,9 @@ def status():
         return {"enabled": False, "ok": False, "error": "Not configured"}
     try:
         colnect.ColnectClient().status()
-        return {"enabled": True, "ok": True, "error": ""}
+        return {"enabled": True, "ok": True, "error": "", "stored": colnect.stored_counts()}
     except colnect.ColnectUnavailable as exc:
-        return {"enabled": True, "ok": False, "error": str(exc)}
+        return {"enabled": True, "ok": False, "error": str(exc), "stored": colnect.stored_counts()}
 
 
 class LookupIn(BaseModel):
@@ -56,6 +56,7 @@ def lookup(item_id: int, body: LookupIn, db: Session = Depends(get_db)):
         "variants": [{**v.as_dict(), "url": item_url(v.colnect_id)} for v in variants],
         "differences": colnect.differences(variants),
         "widened_to_series": series,
+        "api_calls": client.calls,
         "attribution": colnect.ATTRIBUTION,
         "attribution_url": colnect.ATTRIBUTION_URL,
     }
