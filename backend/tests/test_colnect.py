@@ -107,7 +107,8 @@ def test_disabled_without_key(client, monkeypatch):
 
 
 def test_status_and_bad_key(client, capi, monkeypatch):
-    assert client.get("/api/colnect/status").json() == {"enabled": True, "ok": True, "error": ""}
+    st = client.get("/api/colnect/status").json()
+    assert st["enabled"] and st["ok"] and st["error"] == "" and "stored" in st
     capi.key = "different"  # key no longer matches (e.g. membership lapsed and key rotated)
     st = client.get("/api/colnect/status").json()
     assert st["ok"] is False and "rejected the key" in st["error"]
@@ -226,3 +227,44 @@ def test_lookup_without_value_stays_within_the_year(client, capi):
     assert sorted(v["colnect_id"] for v in body["variants"]) == [9001, 9003]
     assert body["widened_to_series"] == []
     assert not any("/series/" in c for c in capi.calls)
+
+
+
+def test_repeat_lookup_uses_stored_results(client, capi, monkeypatch):
+    from datetime import timedelta
+    item_id = _new_item(client)
+    ask = {"country": "Testland", "year": 1953, "denomination": "½d"}
+    first = client.post(f"/api/items/{item_id}/colnect/lookup", json=ask).json()
+    assert first["api_calls"] > 0
+
+    colnect._cache.clear()  # as if the container had restarted: only the database remains
+    again = client.post(f"/api/items/{item_id}/colnect/lookup", json=ask).json()
+    assert again["api_calls"] == 0 and again["variants"] == first["variants"]
+
+    # A day later the lists (Colnect's filter IDs) must be fetched again, but stamp records are reused
+    real_now = colnect._now
+    monkeypatch.setattr(colnect, "_now", lambda: real_now() + timedelta(hours=25))
+    colnect._cache.clear()
+    capi.calls.clear()
+    later = client.post(f"/api/items/{item_id}/colnect/lookup", json=ask).json()
+    assert later["api_calls"] > 0 and later["variants"] == first["variants"]
+    assert any("/list/" in c for c in capi.calls)
+    assert not any("/item/" in c for c in capi.calls)
+
+    # Lists are never kept beyond Colnect's 24-hour limit, whatever the setting says
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "colnect_list_cache_hours", 100)
+    assert colnect._lifetime("get:/list/cat/stamps/country/5/year/1953") <= timedelta(hours=24)
+
+
+def test_purge_deletes_stored_colnect_responses(client, capi):
+    from app.db import SessionLocal
+    from app.models import ColnectCache
+    from app.services import provenance
+    item_id = _new_item(client)
+    client.post(f"/api/items/{item_id}/colnect/lookup", json={"country": "Testland", "year": 1953, "denomination": "½d"})
+    with SessionLocal() as db:
+        assert db.query(ColnectCache).count() > 0
+        result = provenance.purge_source(db, "colnect")
+        assert result["stored_responses_deleted"] > 0
+        assert db.query(ColnectCache).count() == 0

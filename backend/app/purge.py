@@ -26,6 +26,10 @@ def main() -> int:
         n_fields = sum(list((i.field_sources or {}).values()).count(args.source) for i in items)
         n_entries = len(db.scalars(select(CatalogueEntry.id).where(CatalogueEntry.source == args.source)).all())
         print(f"{args.source}: {n_fields} field(s) on {len(items)} item(s), {n_entries} catalogue entr(y/ies)")
+        if args.source == "colnect":
+            from .services.colnect import stored_counts
+            c = stored_counts()
+            print(f"stored Colnect responses: {c['stamp_records']} stamp record(s), {c['lists']} list(s)")
         if not args.yes:
             print("Dry run; nothing changed. Re-run with --yes to delete.")
             return 0

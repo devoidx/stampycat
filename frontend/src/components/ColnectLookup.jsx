@@ -110,7 +110,9 @@ export default function ColnectLookup({ item, country, year, denomination, onApp
             </>
           )}
           <Text fontSize="xs" color="gray.500">
-            <Link href={result.attribution_url} isExternal>{result.attribution}</Link>
+            {result.api_calls === 0 ? 'Answered from stored results: no Colnect requests used.'
+              : `Used ${result.api_calls} Colnect request${result.api_calls > 1 ? 's' : ''}; results stored for next time.`}
+            {' '}<Link href={result.attribution_url} isExternal>{result.attribution}</Link>
           </Text>
         </Stack>
       )}

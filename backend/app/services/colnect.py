@@ -12,7 +12,9 @@ Licence terms this module keeps to (Colnect Terms of Service, section 10):
   "colnect" (services/provenance.py) so `python -m app.purge colnect` can remove it all.
 - G: the attribution is shown in the UI and the PDF wherever Colnect data appears.
 - Filter IDs (countries, series, years) are Colnect-internal and shouldn't be cached for more
-  than 24 hours, so the cache here is in memory with a shorter lifetime.
+  than 24 hours. Responses are stored in the database (models.ColnectCache) so repeat lookups
+  don't spend API calls: list results for at most COLNECT_LIST_CACHE_HOURS (capped below 24),
+  stamp records for COLNECT_ITEM_CACHE_DAYS. Only what the collector looked up is stored.
 
 Protocol (from a working session against the live API): base
 https://api.colnect.net/{lang}/api/{appId}, HTTP/2 only, requests signed with
@@ -26,6 +28,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
@@ -35,7 +38,9 @@ log = logging.getLogger(__name__)
 
 BASE = "https://api.colnect.net"
 USER_AGENT = "StampyCat/0.2 (+https://github.com/devoidx/stampycat)"
-CACHE_TTL_S = 6 * 3600  # well inside Colnect's 24-hour limit for filter IDs
+CACHE_TTL_S = 6 * 3600  # in-memory layer; the database layer below has its own lifetimes
+LIST_PREFIXES = ("/countries/", "/list/", "/series/", "/years/")  # responses holding filter IDs
+MAX_LIST_HOURS = 23.5  # Colnect: don't keep filter IDs for more than 24 hours
 MAX_ITEMS_PER_CALL = 50
 ATTRIBUTION = "Catalog information courtesy of Colnect, an online collectors community."
 ATTRIBUTION_URL = "https://colnect.com/en/stamps"
@@ -140,6 +145,55 @@ class _Cache:
 _cache = _Cache()
 
 
+def _now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)  # stored naive, in UTC
+
+
+def _lifetime(key: str) -> timedelta | None:
+    """How long a stored response stays usable, or None if it shouldn't be stored."""
+    s = get_settings()
+    if key.startswith("item:"):
+        return timedelta(days=s.colnect_item_cache_days)
+    if key.startswith("get:/field_titles/"):
+        return timedelta(days=7)
+    if key.startswith(tuple("get:" + p for p in LIST_PREFIXES)):
+        return timedelta(hours=min(s.colnect_list_cache_hours, MAX_LIST_HOURS))
+    return None
+
+
+def _stored(key: str):
+    life = _lifetime(key)
+    if life is None:
+        return None
+    from ..db import SessionLocal
+    from ..models import ColnectCache
+    with SessionLocal() as db:
+        row = db.get(ColnectCache, key)
+        if row is not None and _now() - row.fetched_at < life:
+            return row.payload
+    return None
+
+
+def _store(key: str, payload) -> None:
+    if _lifetime(key) is None:
+        return
+    from ..db import SessionLocal
+    from ..models import ColnectCache
+    with SessionLocal() as db:
+        db.merge(ColnectCache(key=key, payload=payload, fetched_at=_now()))
+        db.commit()
+
+
+def stored_counts() -> dict:
+    from sqlalchemy import func, select
+    from ..db import SessionLocal
+    from ..models import ColnectCache
+    with SessionLocal() as db:
+        items = db.scalar(select(func.count()).select_from(ColnectCache).where(ColnectCache.key.like("item:%")))
+        total = db.scalar(select(func.count()).select_from(ColnectCache))
+    return {"stamp_records": items or 0, "lists": (total or 0) - (items or 0)}
+
+
 class ColnectClient:
     def __init__(self, transport: httpx.BaseTransport | None = None):
         s = get_settings()
@@ -148,12 +202,17 @@ class ColnectClient:
         self._app = s.colnect_app_id.strip()
         self._key = s.colnect_api_key.strip()
         self._prefix = f"/{s.colnect_language}/api/{self._app}"
+        self.calls = 0  # requests actually sent to Colnect by this client
         self._http = httpx.Client(base_url=BASE, http2=transport is None, transport=transport, timeout=30,
                                   headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
 
     def _get(self, rest: str, cache: bool = True):
         if cache and (hit := _cache.get(rest)) is not None:
             return hit
+        if cache and (hit := _stored(f"get:{rest}")) is not None:
+            _cache.put(rest, hit)
+            return hit
+        self.calls += 1
         path = f"{self._prefix}{rest}"
         ts = str(int(time.time()))
         sig = hmac.new(self._key.encode(), f"{path}>|<{ts}".encode(), hashlib.sha256).hexdigest()
@@ -175,6 +234,7 @@ class ColnectClient:
             raise ColnectUnavailable("Colnect returned something that isn't JSON") from exc
         if cache:
             _cache.put(rest, data)
+            _store(f"get:{rest}", data)
         return data
 
     # --- lookups -------------------------------------------------------------------------------
@@ -202,21 +262,32 @@ class ColnectClient:
         return None
 
     def items(self, ids: list[int]) -> list[Variant]:
-        titles = self._get("/field_titles/cat/stamps")
-        out = []
-        for i in range(0, len(ids), MAX_ITEMS_PER_CALL):
-            chunk = ids[i:i + MAX_ITEMS_PER_CALL]
-            data = self._get(f"/item/cat/stamps/id/{','.join(map(str, chunk))}/include_details/1")
-            if len(chunk) == 1:
-                rows = [data]
-            elif isinstance(data, dict):  # keyed by item ID: don't rely on order
-                rows = [data.get(str(cid), data.get(cid)) for cid in chunk]
+        """Stamp records, from storage where possible; only missing ones are fetched (50 per call)."""
+        found: dict[int, Variant] = {}
+        missing = []
+        for cid in ids:
+            hit = _stored(f"item:{cid}")
+            if hit is not None:
+                found[cid] = Variant(**hit)
             else:
-                rows = data
-            for cid, row in zip(chunk, rows):
-                if isinstance(row, list):
-                    out.append(_variant(cid, titles, row))
-        return out
+                missing.append(cid)
+        if missing:
+            titles = self._get("/field_titles/cat/stamps")
+            for i in range(0, len(missing), MAX_ITEMS_PER_CALL):
+                chunk = missing[i:i + MAX_ITEMS_PER_CALL]
+                data = self._get(f"/item/cat/stamps/id/{','.join(map(str, chunk))}/include_details/1", cache=False)
+                if len(chunk) == 1:
+                    rows = [data]
+                elif isinstance(data, dict):  # keyed by item ID: don't rely on order
+                    rows = [data.get(str(cid), data.get(cid)) for cid in chunk]
+                else:
+                    rows = data
+                for cid, row in zip(chunk, rows):
+                    if isinstance(row, list):
+                        v = _variant(cid, titles, row)
+                        found[cid] = v
+                        _store(f"item:{cid}", v.as_dict())
+        return [found[c] for c in ids if c in found]
 
     def list_rows(self, *filters: tuple[str, object]) -> list[tuple[int, int | None]]:
         """(item ID, series ID) for a filter path, e.g. ("country", 224), ("year", 1953)."""

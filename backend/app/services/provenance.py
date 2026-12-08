@@ -77,6 +77,10 @@ def purge_source(db: Session, source: str) -> dict:
             item.catalogue_entry_id = None
         for e in entries:
             db.delete(e)
+    result = {"items_changed": items_changed, "fields_cleared": fields_cleared,
+              "catalogue_entries_deleted": len(entry_ids)}
+    if source == COLNECT:  # stored Colnect responses are Colnect's content too
+        from ..models import ColnectCache
+        result["stored_responses_deleted"] = db.query(ColnectCache).delete()
     db.commit()
-    return {"items_changed": items_changed, "fields_cleared": fields_cleared,
-            "catalogue_entries_deleted": len(entry_ids)}
+    return result
