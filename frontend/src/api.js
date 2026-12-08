@@ -61,6 +61,12 @@ export const api = {
   },
   imageUrl: (imageId, thumb = false, v = '') =>
     `/api/images/${imageId}?${new URLSearchParams({ ...(thumb ? { thumb: 1 } : {}), ...(v ? { v } : {}) })}`,
+  catalogueMatches: (id, { country, year, denomination }) => {
+    const qs = new URLSearchParams({ country, denomination: denomination || '' })
+    if (year) qs.set('year', year)
+    return req(`/api/items/${id}/catalogue-matches?${qs}`)
+  },
+  catalogueApply: (id, entryId) => req(`/api/items/${id}/catalogue/apply`, json('POST', { entry_id: entryId })),
   colnectStatus: () => req('/api/colnect/status'),
   colnectUsage: () => req('/api/colnect/usage'),
   colnectClearStored: () => req('/api/colnect/clear-stored', { method: 'POST' }),

@@ -474,7 +474,7 @@ def _variant(cid: int, titles: list[str], row: list) -> Variant:
 
 
 # Fields that tell variants of the same stamp apart, in the order collectors usually check them
-DISTINGUISHING = (("watermark", "Watermark"), ("perforation", "Perforation"), ("gum", "Gum"),
+DISTINGUISHING = (("series", "Issue"), ("watermark", "Watermark"), ("perforation", "Perforation"), ("gum", "Gum"),
                   ("paper", "Paper"), ("printing", "Printing"), ("colours", "Colour"), ("issued", "Issued"),
                   ("variant", "Variant"))
 

@@ -68,6 +68,7 @@ class ItemOut(ItemSummary):
     error: str
     images: list[ImageOut]
     candidates: list[CandidateOut]
+    owned: dict | None = None  # other confirmed copies of the same catalogue entry
 
 
 class ItemPatch(BaseModel):

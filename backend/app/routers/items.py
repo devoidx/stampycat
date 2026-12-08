@@ -1,5 +1,6 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -7,7 +8,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import CONDITIONS, ITEM_KINDS, Album, CatalogueEntry, Candidate, Image, Item
 from ..schemas import ConfirmIn, ItemOut, ItemPatch, ItemSummary, Stats
-from ..services import images, provenance
+from ..services import images, own_catalogue, provenance
 from ..services.identify import run_identification
 
 router = APIRouter(prefix="/api", tags=["items"])
@@ -32,6 +33,11 @@ def _out(item: Item) -> ItemOut:
         o.thumb_image_id, o.thumb_v = item.images[0].id, _v(item.images[0])
     for out_img, img in zip(o.images, item.images):
         out_img.v = _v(img)
+    if item.catalogue_entry_id:
+        from sqlalchemy.orm import object_session
+        db = object_session(item)
+        if db is not None:
+            o.owned = own_catalogue.owned(db, item.catalogue_entry_id, exclude_item_id=item.id)
     return o
 
 
@@ -162,7 +168,7 @@ def reidentify(item_id: int, background: BackgroundTasks, use_hints: bool = Fals
 def confirm(item_id: int, body: ConfirmIn, db: Session = Depends(get_db)):
     item = _get(db, item_id)
 
-    entry_id = None
+    entry_id = item.catalogue_entry_id  # set by "Same as this one", if used
     if body.candidate_id is not None:
         cand = db.get(Candidate, body.candidate_id)
         if not cand or cand.item_id != item.id:
@@ -205,6 +211,11 @@ def confirm(item_id: int, body: ConfirmIn, db: Session = Depends(get_db)):
 
     # Attach to the local catalogue (reuse an existing entry if the candidate came from one)
     entry = db.get(CatalogueEntry, entry_id) if entry_id else None
+    if entry is not None and not own_catalogue.describes(entry, item):
+        entry = None  # the stamp was re-identified or edited since: find or make the right entry
+    if entry is None:  # one entry per variety: reuse it if this stamp is already in the catalogue
+        entry = own_catalogue.find_existing(db, item.country, item.title, item.year, item.denomination,
+                                            item.catalogue_refs)
     if entry is None:
         from_colnect = (item.field_sources or {}).get("catalogue_refs") == provenance.COLNECT
         entry = CatalogueEntry(country=item.country, issue_name=item.title, year=item.year,
@@ -215,6 +226,36 @@ def confirm(item_id: int, body: ConfirmIn, db: Session = Depends(get_db)):
     item.catalogue_entry_id = entry.id
     item.status = "confirmed"
     item.error = ""
+    db.commit()
+    return _out(item)
+
+
+@router.get("/items/{item_id}/catalogue-matches")
+def catalogue_matches(item_id: int, country: str, denomination: str = "", year: int | None = None,
+                      db: Session = Depends(get_db)):
+    """Your own catalogue entries with this country and value, with how many copies you hold.
+    Checked before Colnect, so stamps you already have cost no requests."""
+    _get(db, item_id)
+    return own_catalogue.matches(db, country, year, denomination)
+
+
+class FromCatalogueIn(BaseModel):
+    entry_id: int
+
+
+@router.post("/items/{item_id}/catalogue/apply", response_model=ItemOut)
+def apply_from_catalogue(item_id: int, body: FromCatalogueIn, db: Session = Depends(get_db)):
+    """'Same as this one': copy a catalogue entry's identity onto this stamp (then confirm as usual).
+    Values built on Colnect data stay tagged as Colnect's."""
+    item = _get(db, item_id)
+    entry = db.get(CatalogueEntry, body.entry_id)
+    if entry is None:
+        raise HTTPException(404, "Catalogue entry not found")
+    item.country, item.title, item.year = entry.country, entry.issue_name, entry.year
+    item.denomination, item.catalogue_refs = entry.denomination, dict(entry.catalogue_refs or {})
+    source = provenance.COLNECT if entry.source == provenance.COLNECT else provenance.PREVIOUS
+    provenance.mark(item, ["country", "title", "year", "denomination", "catalogue_refs"], source)
+    item.catalogue_entry_id = entry.id
     db.commit()
     return _out(item)
 

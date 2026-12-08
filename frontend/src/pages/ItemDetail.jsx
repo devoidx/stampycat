@@ -7,7 +7,7 @@ import {
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom'
 import { api, conditionLabel, fmtValue, label } from '../api.js'
 import { guideFor } from '../checkGuides.js'
-import ColnectLookup from '../components/ColnectLookup.jsx'
+import { CatalogueLookup } from '../components/ColnectLookup.jsx'
 
 const CANT_TELL = "Can't tell"
 const UNSURE = /^(unknown|unsure|not sure|can'?t tell|cannot (tell|determine)|unable to (tell|determine)|n\/?a)$/i
@@ -302,6 +302,25 @@ export default function ItemDetail() {
           <Badge fontSize="sm">{item.status}</Badge>
         </Flex>
 
+        {item.owned?.count > 0 && (
+          <Alert status="success" variant="subtle" borderRadius="md" alignItems="start">
+            <AlertIcon />
+            <Box fontSize="sm">
+              <Text>
+                {item.status === 'confirmed' ? 'You also have' : 'Already in your collection:'} <b>{item.owned.count}</b> more
+                {' '}of this stamp{item.owned.count > 1 ? '' : ''}
+                {item.status === 'confirmed' ? ` (${item.owned.count + Math.max(1, item.quantity || 1)} in total)` : ''}.
+              </Text>
+              <HStack mt={1} wrap="wrap">
+                {item.owned.items.map((o) => (
+                  <Link key={o.id} as={RouterLink} to={`/items/${o.id}`} textDecor="underline" fontSize="xs">
+                    #{o.id}{o.quantity > 1 ? ` ×${o.quantity}` : ''}{o.condition && o.condition !== 'unknown' ? ` (${conditionLabel(o.condition)})` : ''}
+                  </Link>
+                ))}
+              </HStack>
+            </Box>
+          </Alert>
+        )}
         {item.possible_duplicate_of && (
           <Alert status="info" borderRadius="md"><AlertIcon />
             Looks like the same design as&nbsp;
@@ -358,9 +377,9 @@ export default function ItemDetail() {
         )}
 
         <Divider />
-        {meta?.colnect_enabled && item.status !== 'confirmed' && (
-          <ColnectLookup item={item} country={form.country} year={form.year} denomination={form.denomination}
-            onApplied={load} />
+        {item.status !== 'confirmed' && (
+          <CatalogueLookup item={item} country={form.country} year={form.year} denomination={form.denomination}
+            colnectEnabled={meta?.colnect_enabled} onApplied={load} />
         )}
         <Heading size="sm">{item.status === 'confirmed' ? 'Details' : (baseCandidate || (item.country && item.title)) ? 'Check and correct' : 'Enter it yourself'}</Heading>
         {baseCandidate && (
