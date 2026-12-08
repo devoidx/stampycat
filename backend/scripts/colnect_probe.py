@@ -25,7 +25,11 @@ def attempt(label, segment, secret):
         ts = str(int(time.time()))
         headers = {"Capi-Timestamp": ts,
                    "Capi-Hash": hmac.new(secret.encode(), f"{path}>|<{ts}".encode(), hashlib.sha256).hexdigest()}
-    r = client.get(BASE + path, headers=headers)
+    try:
+        r = client.get(BASE + path, headers=headers)
+    except httpx.HTTPError as exc:
+        print(f"{label:55s} request failed: {type(exc).__name__}")
+        return
     body = r.text[:120].replace(segment, "<id>").replace(key, "<key>").replace(app, "<app>")
     print(f"{label:55s} HTTP {r.status_code}  {body}")
 
