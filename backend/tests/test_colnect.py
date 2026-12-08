@@ -66,6 +66,9 @@ class FakeCapi:
             return httpx.Response(200, json=TITLES)
         if rest == "/list/cat/stamps/country/5/year/1953":
             return httpx.Response(200, json=[[9001, 1, 5, 0, 0, "", "", "x"], [9003, 1, 5, 0, 0, "", "", "x"]])
+        if rest == "/list/cat/stamps/country/5/series/1":  # the whole series, every year
+            return httpx.Response(200, json=[[9001, 1, 5, 0, 0, "", "", "x"], [9002, 1, 5, 0, 0, "", "", "x"],
+                                             [9003, 1, 5, 0, 0, "", "", "x"]])
         if rest.startswith("/list/"):
             return httpx.Response(200, json=[])
         if rest.startswith("/item/cat/stamps/id/"):
@@ -118,7 +121,12 @@ def test_lookup_narrows_by_value_and_lists_differences(client, capi):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["colnect_country"] == "Testland"  # main entry chosen over "Testland: Revenue Stamps"
-    assert [v["colnect_id"] for v in body["variants"]] == [9001]  # the 1d is filtered out
+    # 9002 is the same ½d reissued in 1955 with another watermark: found by widening to the series.
+    # The 1d (9003) is filtered out.
+    assert [v["colnect_id"] for v in body["variants"]] == [9001, 9002]
+    assert body["widened_to_series"] == ["Test Queen Definitive"]
+    diff = {d["field"]: d["options"] for d in body["differences"]}
+    assert diff["watermark"] == ["Crown A Multiple", "Crown B Multiple"]
     v = body["variants"][0]
     assert v["denomination"] == "½d" and v["catalogue_refs"]["SG"] == "30" and v["watermark"] == "Crown A Multiple"
     assert v["colours"] == ["Orange red"] and v["year"] == 1953 and v["url"].endswith("/9001")
@@ -209,3 +217,12 @@ def test_colnect_numbers_reused_by_local_catalogue_stay_tagged(client, monkeypat
     confirmed = client.post(f"/api/items/{item_id}/confirm", json={"candidate_id": vision["id"]}).json()
     assert confirmed["field_sources"]["catalogue_refs"] == "colnect"
     assert confirmed["field_sources"]["title"] == "model"
+
+
+
+def test_lookup_without_value_stays_within_the_year(client, capi):
+    item_id = _new_item(client)
+    body = client.post(f"/api/items/{item_id}/colnect/lookup", json={"country": "Testland", "year": 1953}).json()
+    assert sorted(v["colnect_id"] for v in body["variants"]) == [9001, 9003]
+    assert body["widened_to_series"] == []
+    assert not any("/series/" in c for c in capi.calls)
